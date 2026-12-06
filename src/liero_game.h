@@ -135,10 +135,12 @@ struct liero_game {
     struct liero_file names_file;            /* NAMES.DAT */
     unsigned char names[LIERO_WORMS][LIERO_NAME_MAX]; /* the worms' names, as texts */
     unsigned char weapons_base[LIERO_PIXELS]; /* the weapon screen without its lists */
+    unsigned char views_base[LIERO_PIXELS];   /* the menu's picture before its texts */
     struct liero_choice choice[4];            /* the choices after this step, and after the three steps before */
     unsigned char keys_before[LIERO_KEYS];    /* the keys of the step before */
     unsigned char menu_row;                   /* the menu's selected item */
     unsigned long enter_frame;                /* the step NEW GAME was chosen on */
+    int view[LIERO_WORMS][2];                 /* where each worm's viewport starts on the level: x, y */
 };
 
 /* liero_files.c: 0 when a file is not what the program expects. */

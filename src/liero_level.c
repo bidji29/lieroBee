@@ -19,30 +19,40 @@ static unsigned rnd(struct liero_game *g, unsigned n)
     return (unsigned)(((uint64_t)g->seed * n) >> 32);
 }
 
-/* The seed Randomize makes `ticks` clock ticks after DOS started. DOS's clock is the BIOS's tick counter, 18.2065 ticks
-   a second from midnight, and the time of day is that counter times 0.054925494 seconds (to the hundredth). The
-   charter's start_time is the clock when DOS started. Randomize keeps hours and minutes in the seed's low word,
-   seconds and hundredths in its high word. */
+/* The seed Randomize makes `ticks` clock ticks after DOS started. The PC's clock is the BIOS's tick counter: DOS starts
+   it at the time of day times 1193182 / 65536 (the timer's rate, 18.2065 ticks a second), and counts it up every
+   65536 / 1193182 s of the machine's life. A program reads the time of day by INT 21h, which turns the tick count back into
+   hours, minutes, seconds and hundredths by 65536 / 1193180 s a tick (a slightly longer tick: the time read is later than
+   the time set, by 1 s in a million). The charter's start_time is the clock when DOS started. Randomize keeps hours and
+   minutes in the seed's low word, seconds and hundredths in its high word. All found on the sixteen public clocks and the
+   four older ones: the seeds of both Randomize calls of every script follow from it (their level and textures match). */
 static uint64_t start_tick(long long start_time)
 {
     uint64_t second_of_day = (uint64_t)(((start_time % 86400) + 86400) % 86400);
-    return second_of_day * 182065u / 10000u;
+    return second_of_day * 1193182u / 65536u;
 }
 
 static uint32_t clock_seed(long long start_time, unsigned ticks)
 {
     uint64_t tick = start_tick(start_time) + ticks;
-    uint64_t nanoseconds = tick * 54925494u; /* of the clock since midnight, times 1e9 */
-    uint64_t seconds = nanoseconds / 1000000000u;
-    uint64_t hundredths = (nanoseconds % 1000000000u) / 10000000u;
-    uint32_t hour = (uint32_t)(seconds / 3600 % 24), minute = (uint32_t)(seconds % 3600 / 60);
-    uint32_t second = (uint32_t)(seconds % 60);
-    return (hour << 8 | minute) | (second << 8 | (uint32_t)hundredths) << 16;
+    uint64_t centis = tick * 6553600u / 1193180u;
+    uint32_t hour = (uint32_t)(centis / 360000 % 24), minute = (uint32_t)(centis / 6000 % 60);
+    uint32_t second = (uint32_t)(centis / 100 % 60), hundredths = (uint32_t)(centis % 100);
+    return (hour << 8 | minute) | (second << 8 | hundredths) << 16;
 }
 
-/* Ticks from DOS's start to the two Randomize calls that matter (measured on the reference). */
-#define TICKS_AT_LOAD 1
-#define TICKS_AT_LEVEL 61
+/* The DOS machine runs 40000 instructions a millisecond and draws a step (a frame) every 14.268 ms, 570,720
+   instructions; a tick lasts 65536/1193182 s. LIERO.CHR is loaded in the first tick. The level routine starts 4.85 steps
+   (see BLACK_AFTER) before the first frame the program shows, which is the 237th of the machine's life (steps being
+   drawn from its start: a script's step 1 is the 237th): its Randomize is then 60 ticks and 0.30 of a tick in, and the
+   tick count it reads is that of the 60th. */
+#define INSTRUCTIONS_A_MS 40000.0
+#define STEP_INSTRUCTIONS 570720.0
+#define STEP_MS (STEP_INSTRUCTIONS / INSTRUCTIONS_A_MS)
+#define TICK_MS (65536000.0 / 1193182.0)
+#define TICKS_AT_LOAD 0
+#define LEVEL_BEGINS_MS ((237.0 - 4.85) * STEP_MS)
+#define TICKS_AT_LEVEL ((unsigned)(LEVEL_BEGINS_MS / TICK_MS))
 
 /* The sprites: LIERO.CHR holds them column by column, the original turns each around when it loads them. */
 #define CHR_SPRITES_AT 10
@@ -92,10 +102,8 @@ static int load_sprites(struct liero_game *g)
                 g->sprites[s * 256 + x * 16 + y] = chr[s * 256 + y * 16 + x];
     g->seed = clock_seed(g->start_time, TICKS_AT_LOAD);
     /* The first two draws after this Randomize are the worms' names (LIERO.EXE 0xbf86, called at 0xf3d3 for a worm
-       whose name LIERO.DAT leaves empty): they were the two draws this file once skipped. After them the original
-       draws six textures a pixel. These two are the third and the fourth draw of each six, and the clock's tick for this
-       Randomize is the first after DOS started: both found by fitting the textures seen in the reference frames (the
-       code's listing reads as if they were the first and the second), not by reading the code. */
+       whose name LIERO.DAT leaves empty). After them the original draws six numbers a pixel of the two dark textures,
+       of which the first two are used. */
     pick_names(g);
     for (p = 0; p < 256; p++) {
         g->sprites[SPRITE_DIRT_TEXTURE_A * 256 + p] = (unsigned char)(0xa0 + rnd(g, 4));
@@ -321,33 +329,77 @@ static void shade_edges(struct liero_game *g)
         }
 }
 
-/* How long the original takes to make the level, in steps (one step is 14.268 ms of the DOS machine, which runs 40000
-   instructions a millisecond: 570,720 instructions). The instructions it executes were counted by running the
-   original's own routines (LIERO.EXE 0x12940 and what it calls) on 90 clocks in an interpreter outside this program, and
-   each kind of event the routines go through above (the counts in g->events) was priced by a least-squares fit of the
-   totals: the fit is within 3,000 instructions of every total, and the prices are not the instruction counts of the
-   code paths (the events overlap), only their sum is meaningful. The menu is first drawn once the level is made, which
-   is the total less MODEL_OFFSET (4.55 steps, the time the first frame is already into the work) rounded up. */
-#define STEP_INSTRUCTIONS 570720.0
-#define MODEL_OFFSET (4.55 * STEP_INSTRUCTIONS)
+/* How long the original takes to make the level, in instructions. They were counted by running the original's own
+   routines (LIERO.EXE 0x12940 and what it calls) on 90 clocks in an interpreter outside this program, and each kind of
+   event the routines go through above (the counts in g->events) was priced by a least-squares fit of the totals: the fit
+   is within 3,000 instructions of every total, and the prices are not the instruction counts of the code paths (the events
+   overlap), only their sum is meaningful. */
 static const double event_cost[LIERO_EV_COUNT] = {
     17198.446, -49.223, -32.275, -76.485, -49.682, -34.767, 14.423, 0.000, 595.564, 20.274, 194.881, -27.721, -27.183,
     -15.941, 1.421, -919.644, 31.607, 189.862, 0.000, -270.694, 158.672, 83.123, 0.000, 333.167, 103.166, 83.429,
     1316.608, 11.863, -5.301, -71.576, -69.540, -59.189, -32.796, -14.498, 13.968, 0.000, 0.000, 4.345, 32.214, 14.342,
     0.000, 0.000, -13.334, 0.000, 0.000, 31.597, 42.249, 32.737, 64.233, 84.177, 99.722};
 
-static unsigned long level_steps(const struct liero_game *g)
+static double level_work(const struct liero_game *g)
 {
-    double work = 15613222.045, steps;
-    unsigned long whole;
+    double work = 15613222.045;
     int i;
     for (i = 0; i < LIERO_EV_COUNT; i++)
         work += event_cost[i] * (double)g->events[i];
-    steps = (work - MODEL_OFFSET) / STEP_INSTRUCTIONS;
+    return work;
+}
+
+/* A number of steps rounded up, one at least. */
+static unsigned long ceil_steps(double steps)
+{
+    unsigned long whole;
     if (steps < 1.0)
         return 1;
     whole = (unsigned long)steps;
     return (double)whole < steps ? whole + 1 : whole;
+}
+
+/* When the screen shows what, as the level takes `work` instructions (w steps). The screen stays as it was until the
+   level is done (then the worms are made and the menu begins): its palette is made black on the step after the last one
+   of the first BLACK steps, which is w less BLACK_AFTER steps rounded up. The first picture (the viewports, with the
+   palette still black) is shown on the step PICTURE_AFTER steps before that, rounded up, a step after the black palette's
+   at least. Both measured on the references: the black steps of twenty clocks (the hidden script's too, whose seals show
+   when its palette goes black and its picture comes) fit BLACK_AFTER within [4.573, 4.728) and PICTURE_AFTER within
+   [3.380, 3.439]. */
+#define BLACK_AFTER 4.65
+#define PICTURE_AFTER 3.41
+
+/* The level routine ends with a Randomize of its own (LIERO.EXE 0x12d76), so what the game draws at random next
+   (a worm's direction, then the shake of each worm's view, 0x75d6) depends on the clock when the level is done: the
+   tick count of DOS's start, plus the ticks of the machine's life by then (LEVEL_BEGINS_MS and what the level takes). The
+   tick it falls on is told by every script's viewports (the shake offsets of all twenty fit 0.216 to 0.438 of a tick at
+   the level's start; this is 0.30). */
+
+/* A view starts at the worm's own place less 80 in the original, which moves it by four cells at most towards it: it is
+   still where it started, but the shake of a new game (a worm's `shake` is 2 before the first one) moved it by
+   Random(4) - 2 cells in y then in x, a view never being left of the level (0x75d6). */
+static void shake_views(struct liero_game *g, double work)
+{
+    unsigned ticks = (unsigned)((LEVEL_BEGINS_MS + work / INSTRUCTIONS_A_MS) / TICK_MS);
+    int worm;
+    g->seed = clock_seed(g->start_time, ticks);
+    rnd(g, 100); /* the worms' directions */
+    rnd(g, 100);
+    for (worm = 0; worm < LIERO_WORMS; worm++) {
+        int y = (int)rnd(g, 4) - 2, x = (int)rnd(g, 4) - 2;
+        g->view[worm][0] = x < 0 ? 0 : x;
+        g->view[worm][1] = y < 0 ? 0 : y;
+    }
+}
+
+static void level_timing(struct liero_game *g)
+{
+    double work = level_work(g), steps = work / STEP_INSTRUCTIONS;
+    unsigned long picture = ceil_steps(steps - PICTURE_AFTER);
+    g->black_steps = ceil_steps(steps - BLACK_AFTER);
+    /* the menu's picture and fade come this many steps after the black palette's first one */
+    g->menu_lag = picture > g->black_steps + 1 ? picture - g->black_steps - 1 : 0;
+    shake_views(g, work);
 }
 
 /* LIERO.EXE 0x12940: the level. */
@@ -359,9 +411,7 @@ void liero_make_level(struct liero_game *g)
     memset(g->events, 0, sizeof(g->events));
     if (!load_sprites(g))
         return;
-    /* One tick later when the clock's tick count was odd at DOS's start: fitted on the references (the level of the
-       fourth script is only right that way), not understood. */
-    g->seed = clock_seed(g->start_time, TICKS_AT_LEVEL + (unsigned)(start_tick(g->start_time) & 1));
+    g->seed = clock_seed(g->start_time, TICKS_AT_LEVEL);
     make_ground(g);
     n = (int)rnd(g, 50) + 5;
     for (k = 1; k <= n; k++) { /* tunnels: short chains of tunnel sprites along a random direction */
@@ -423,8 +473,5 @@ void liero_make_level(struct liero_game *g)
         put_sprite(g, x, y, g->sprites + (rnd(g, 6) + 3) * 256);
     }
     shade_edges(g);
-    g->black_steps = level_steps(g);
-    /* Fitted, not understood (like the odd tick above): when the start tick is odd the reference shows nothing of the menu
-       one step longer, held-1's frames 66 and 67 being black where the other scripts' second step is the viewports. */
-    g->menu_lag = (unsigned long)(start_tick(g->start_time) & 1);
+    level_timing(g);
 }

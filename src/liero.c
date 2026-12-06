@@ -22,8 +22,8 @@
 #define MENU_ITEMS 3
 /* After Enter on NEW GAME, the menu fades out (this many steps) and the weapon screen's first black step comes. */
 #define MENU_LEAVES 34
-/* ... and fades out from the third step after Enter. */
-#define MENU_FADES 3
+/* ... and fades out from the second step after Enter. */
+#define MENU_FADES 2
 
 struct liero_game *liero_new(const struct liero_data *data)
 {
@@ -140,13 +140,12 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
             else
                 liero_weapons_palette(game, since, palette);
         } else if (since >= MENU_FADES) {
-            /* The menu fades out: its palette as it was two steps after NEW GAME, the swing stopped, by 32nds less and
-               less (31 on the third step). */
+            /* The menu fades out from the second step after NEW GAME: its palette, the swing back to its first place, by
+               32nds less and less (31 on the third step). */
             unsigned long left = MENU_LEAVES - since;
             int i;
-            menu_palette(game, menu_step(game, game->enter_frame + 2), palette);
             for (i = 0; i < LIERO_PALETTE; i++)
-                palette[i] = (unsigned char)(palette[i] * left / FADE_STEPS);
+                palette[i] = (unsigned char)(game->palette[i] * left / FADE_STEPS);
         } else {
             menu_palette(game, menu_step(game, game->frame), palette);
         }
@@ -155,7 +154,7 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
         if (step == PICTURE_AT)
             memcpy(pixels, game->screen, LIERO_PIXELS);
         else if (step == PICTURE_AT - 1 && game->frame - game->black_steps - 1 >= game->menu_lag)
-            memcpy(pixels, game->weapons_base, LIERO_PIXELS); /* drawn in two goes: viewports and status, then the menu */
+            memcpy(pixels, game->views_base, LIERO_PIXELS); /* drawn in two goes: viewports and status, then the menu */
         menu_palette(game, step, palette);
     } else {
         memcpy(palette, game->vga.dac, LIERO_PALETTE);

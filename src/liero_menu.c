@@ -138,7 +138,7 @@ static void fill(unsigned char *screen, int x0, int y0, int x1, int y1)
 static void restore_cell(struct liero_game *g, int x, int y)
 {
     if (x >= 0 && x < VIEW_SIZE && y >= 0 && y < VIEW_SIZE)
-        g->screen[y * SCREEN_W + x] = g->level[y * LIERO_LEVEL_W + x];
+        g->screen[y * SCREEN_W + x] = g->level[(y + g->view[0][1]) * LIERO_LEVEL_W + x + g->view[0][0]];
 }
 
 static void draw_items(struct liero_game *g)
@@ -177,19 +177,22 @@ static void make_palette(struct liero_game *g)
     memcpy(g->vga.dac, first, LIERO_PALETTE);
 }
 
-/* The picture the weapon screen starts from, which is also the menu's picture a step before its texts: the two viewports of
-   the level (rows 0..157), then the menu's status area as it is. */
-static void weapons_base(struct liero_game *g)
+/* The menu's picture a step before its texts, and the picture the weapon screen starts from: the two viewports of the level
+   (rows 0..157), then the menu's status area as it is. The menu's viewports are shaken (see liero_level.c), the weapon
+   screen's are not: the game has set them back by then. */
+static void base_picture(struct liero_game *g, unsigned char *s, int shaken)
 {
-    unsigned char *s = g->weapons_base;
     int x, y;
     memcpy(s, g->screen, LIERO_PIXELS);
     for (y = 0; y < VIEW_SIZE; y++)
         for (x = 0; x < SCREEN_W; x++) {
-            if (x == 158 || x == 159 || x >= 318)
+            if (x == 158 || x == 159 || x >= 318) {
                 s[y * SCREEN_W + x] = 0;
-            else
-                s[y * SCREEN_W + x] = g->level[y * LIERO_LEVEL_W + (x < 158 ? x : x - 160)];
+            } else {
+                int worm = x < 158 ? 0 : 1;
+                int vx = shaken ? g->view[worm][0] : 0, vy = shaken ? g->view[worm][1] : 0;
+                s[y * SCREEN_W + x] = g->level[(y + vy) * LIERO_LEVEL_W + (x - 160 * worm) + vx];
+            }
         }
 }
 
@@ -212,13 +215,13 @@ static void bar(const struct liero_game *g, unsigned char *s, int x, int y, int 
 /* The two viewports on the level, on a black screen. */
 void liero_draw_views(const struct liero_game *g, unsigned char pixels[LIERO_PIXELS])
 {
-    int x, y;
+    int x, y, worm;
     memset(pixels, 0, LIERO_PIXELS);
-    for (y = 0; y < VIEW_SIZE; y++)
-        for (x = 0; x < VIEW_SIZE; x++) {
-            pixels[y * SCREEN_W + x] = g->level[y * LIERO_LEVEL_W + x];
-            pixels[y * SCREEN_W + 160 + x] = g->level[y * LIERO_LEVEL_W + x];
-        }
+    for (worm = 0; worm < LIERO_WORMS; worm++)
+        for (y = 0; y < VIEW_SIZE; y++)
+            for (x = 0; x < VIEW_SIZE; x++)
+                pixels[y * SCREEN_W + 160 * worm + x] =
+                    g->level[(y + g->view[worm][1]) * LIERO_LEVEL_W + x + g->view[worm][0]];
 }
 
 void liero_draw_menu(struct liero_game *g)
@@ -238,7 +241,8 @@ void liero_draw_menu(struct liero_game *g)
             g->screen[(162 + j) * SCREEN_W + 134 + i] = g->level[(5 + 10 * j) * LIERO_LEVEL_W + 5 + 10 * i];
     make_palette(g);
     /* Ahead of NEW GAME: the weapon screen's picture without its lists is the viewports as they are in the game. */
-    weapons_base(g);
+    base_picture(g, g->views_base, 1);
+    base_picture(g, g->weapons_base, 0);
 }
 
 /* ---- the weapon selection screen ---- */
