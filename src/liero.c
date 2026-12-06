@@ -15,11 +15,6 @@
 /* The menu's picture goes on screen this many steps after it starts to fade in. */
 #define PICTURE_AT 2
 
-/* The original draws nothing while it makes the level, which takes it 48 to 65 steps on the references (it depends on
-   the level: its work is not counted here yet). The program waits 67: no step the original leaves black is drawn on,
-   and 67 is the first wait of 65 or more after which the palette's seven-step swing is in step with menu-idle's. */
-#define LEVEL_STEPS 67
-
 struct liero_game *liero_new(const struct liero_data *data)
 {
     struct liero_game *game = calloc(1, sizeof(*game));
@@ -76,7 +71,7 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
         start_graphics(game, pixels);
         game->phase = LIERO_PHASE_MAKE_LEVEL;
         if (game->settings.random_level) {
-            game->black_steps = LEVEL_STEPS;
+            game->black_steps = ~0ul; /* until the level is made */
             liero_make_level(game);
             liero_draw_menu(game);
         } else {

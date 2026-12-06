@@ -71,6 +71,22 @@ struct liero_tables {
     unsigned char sets[LIERO_SETS][LIERO_COLOURS]; /* sets of colours (1 for a member), see liero_level.c */
 };
 
+/* What the level routines do, counted, to tell how long the original takes to make the level (see liero_level.c). */
+enum liero_event {
+    LIERO_EV_A_STAMP, LIERO_EV_A_Z, LIERO_EV_A_XLO, LIERO_EV_A_XHI, LIERO_EV_A_YLO, LIERO_EV_A_YHI, LIERO_EV_A_MIX,
+    LIERO_EV_PS_CALL, LIERO_EV_PS_ROW, LIERO_EV_PS_ROWSKIP, LIERO_EV_PS_EXIT, LIERO_EV_PS_XLO, LIERO_EV_PS_XHI,
+    LIERO_EV_PS_ZERO,
+    LIERO_EV_STONE, LIERO_EV_BLK_OUTER, LIERO_EV_BLK_ATT, LIERO_EV_BLK_ATTY, LIERO_EV_BLK_PLACE, LIERO_EV_ROCK_OUTER,
+    LIERO_EV_ROCK_ATT, LIERO_EV_ROCK_ATTY, LIERO_EV_ROCK_PLACE,
+    LIERO_EV_TUN_OUTER, LIERO_EV_TUN_REP, LIERO_EV_TUN_LINK, LIERO_EV_CT_ROW, LIERO_EV_CT_ROWSKIP, LIERO_EV_CT_EXIT,
+    LIERO_EV_CT_XLO, LIERO_EV_CT_XHI, LIERO_EV_CT_M0, LIERO_EV_CT_6MISS, LIERO_EV_CT_6HIT, LIERO_EV_CT_1A,
+    LIERO_EV_CT_1B,
+    LIERO_EV_FR_CALL, LIERO_EV_FR_COL, LIERO_EV_FR_CELL, LIERO_EV_FR_IN, LIERO_EV_FR_JLO, LIERO_EV_FR_JHI,
+    LIERO_EV_FR_ILO, LIERO_EV_FR_IHI, LIERO_EV_FR_FAIL,
+    LIERO_EV_SH_DNODIG, LIERO_EV_SH_DDIG, LIERO_EV_SH_HIGH, LIERO_EV_SH_MIDNOT, LIERO_EV_SH_MIDIN, LIERO_EV_SH_CLAMP,
+    LIERO_EV_COUNT
+};
+
 /* What the program is doing; one call of liero_step goes on with it by one frame. */
 enum liero_phase {
     LIERO_PHASE_START,      /* just started from DOS: the graphics mode is not set yet */
@@ -94,6 +110,7 @@ struct liero_game {
     unsigned char screen[LIERO_PIXELS];     /* the menu as the original draws it */
     unsigned char palette[LIERO_PALETTE];   /* its palette when fully faded in */
     unsigned long black_steps;              /* steps the screen stays black while the level is made */
+    unsigned long events[LIERO_EV_COUNT];   /* what the level took to make, counted */
 };
 
 /* liero_files.c: 0 when a file is not what the program expects. */
