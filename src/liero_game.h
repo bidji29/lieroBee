@@ -20,6 +20,7 @@
 #define LIERO_SETS 7
 #define LIERO_WEAPON_STATES 40
 #define LIERO_NAME_MAX 21
+#define LIERO_MENU_ITEMS 3 /* NEW GAME, OPTIONS, QUIT TO OS */
 
 /* Places in LIERO.EXE's data segment that more than one file reads. */
 #define LIERO_DS_FONT 0x19a6    /* the text font: 64 bytes a character (7 rows of 8 pixels, then the width at 63) */
@@ -139,6 +140,8 @@ struct liero_game {
     struct liero_choice choice[4];            /* the choices after this step, and after the three steps before */
     unsigned char keys_before[LIERO_KEYS];    /* the keys of the step before */
     unsigned char menu_row;                   /* the menu's selected item */
+    unsigned char menu_rows[3];               /* the selected item after this step, and after the two steps before */
+    unsigned char menu_shown;                 /* the item the screen shows selected */
     unsigned long enter_frame;                /* the step NEW GAME was chosen on */
     int view[LIERO_WORMS][2];                 /* where each worm's viewport starts on the level: x, y */
 };
@@ -161,6 +164,8 @@ void liero_make_level(struct liero_game *game);
 /* liero_menu.c: the menu's screen and palette, from the level. */
 void liero_draw_menu(struct liero_game *game);
 void liero_draw_views(const struct liero_game *game, unsigned char pixels[LIERO_PIXELS]);
+/* The menu's three items drawn again with the one at `row` selected, over the first viewport of the screen. */
+void liero_draw_menu_items(struct liero_game *game, unsigned char pixels[LIERO_PIXELS], int row);
 /* liero_menu.c: the weapon screen (picture, with the lists of a choice), made once the menu is. */
 void liero_draw_weapons(struct liero_game *game, const struct liero_choice *choice, unsigned char pixels[LIERO_PIXELS],
                         int lists);

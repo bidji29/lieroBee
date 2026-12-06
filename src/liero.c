@@ -19,7 +19,6 @@
 #define KEY_ENTER 28
 #define KEY_UP 200
 #define KEY_DOWN 208
-#define MENU_ITEMS 3
 /* After Enter on NEW GAME, the menu fades out (this many steps) and the weapon screen's first black step comes. */
 #define MENU_LEAVES 34
 /* ... and fades out from the second step after Enter. */
@@ -86,9 +85,9 @@ static int pressed(const unsigned char keys[LIERO_KEYS], const unsigned char bef
 static void menu_keys(struct liero_game *game, const unsigned char keys[LIERO_KEYS])
 {
     if (pressed(keys, game->keys_before, KEY_DOWN))
-        game->menu_row = (unsigned char)((game->menu_row + 1) % MENU_ITEMS);
+        game->menu_row = (unsigned char)((game->menu_row + 1) % LIERO_MENU_ITEMS);
     if (pressed(keys, game->keys_before, KEY_UP))
-        game->menu_row = (unsigned char)((game->menu_row + MENU_ITEMS - 1) % MENU_ITEMS);
+        game->menu_row = (unsigned char)((game->menu_row + LIERO_MENU_ITEMS - 1) % LIERO_MENU_ITEMS);
     if (pressed(keys, game->keys_before, KEY_ENTER) && game->menu_row == 0) {
         game->phase = LIERO_PHASE_WEAPONS;
         game->enter_frame = game->frame;
@@ -125,6 +124,10 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
     }
     if (game->phase == LIERO_PHASE_MENU && menu_step(game, game->frame) >= PICTURE_AT)
         menu_keys(game, keys);
+    /* What a key did shows two steps later: the screen is drawn a loop behind the keys' reading. */
+    game->menu_rows[2] = game->menu_rows[1];
+    game->menu_rows[1] = game->menu_rows[0];
+    game->menu_rows[0] = game->menu_row;
     if (game->phase == LIERO_PHASE_WEAPONS && game->frame > game->enter_frame) {
         unsigned long since = game->frame - game->enter_frame;
         if (since >= MENU_LEAVES) {
@@ -155,6 +158,10 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
             memcpy(pixels, game->screen, LIERO_PIXELS);
         else if (step == PICTURE_AT - 1 && game->frame - game->black_steps - 1 >= game->menu_lag)
             memcpy(pixels, game->views_base, LIERO_PIXELS); /* drawn in two goes: viewports and status, then the menu */
+        else if (step > PICTURE_AT && game->menu_rows[2] != game->menu_shown) {
+            game->menu_shown = game->menu_rows[2];
+            liero_draw_menu_items(game, pixels, game->menu_shown);
+        }
         menu_palette(game, step, palette);
     } else {
         memcpy(palette, game->vga.dac, LIERO_PALETTE);

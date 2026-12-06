@@ -15,6 +15,7 @@
 
 /* The font's colours in the menu. */
 #define COLOUR_SELECTED 168
+#define COLOUR_NEW 10
 #define COLOUR_OPTIONS 48
 #define COLOUR_QUIT 6
 #define COLOUR_CURRENT 147
@@ -135,25 +136,51 @@ static void fill(unsigned char *screen, int x0, int y0, int x1, int y1)
 }
 
 /* Puts back the level's cell under a pixel of the left viewport (a pixel that was filled black). */
-static void restore_cell(struct liero_game *g, int x, int y)
+static void restore_cell(struct liero_game *g, unsigned char *s, int x, int y)
 {
     if (x >= 0 && x < VIEW_SIZE && y >= 0 && y < VIEW_SIZE)
-        g->screen[y * SCREEN_W + x] = g->level[(y + g->view[0][1]) * LIERO_LEVEL_W + x + g->view[0][0]];
+        s[y * SCREEN_W + x] = g->level[(y + g->view[0][1]) * LIERO_LEVEL_W + x + g->view[0][0]];
 }
 
-static void draw_items(struct liero_game *g)
+/* The three items of the menu over the left viewport, the one at `row` selected: on a black bar, corners cut, in the
+   selected colour and with no shadow; the others in their own colours (the table of the data segment at 0x20a: a colour
+   before each name) with a black shadow. A bar is the text's width and 3 more, 7 high, from (53, y - 1). */
+static void draw_items(struct liero_game *g, unsigned char *s, int row)
+{
+    static const char *const names[LIERO_MENU_ITEMS] = {"NEW GAME", "OPTIONS", "QUIT TO OS"};
+    static const int colours[LIERO_MENU_ITEMS] = {COLOUR_NEW, COLOUR_OPTIONS, COLOUR_QUIT};
+    int i;
+    for (i = 0; i < LIERO_MENU_ITEMS; i++) {
+        int y = 21 + 8 * i;
+        if (i == row) {
+            int x1 = 55 + text_width(g, names[i]);
+            fill(s, 53, y - 1, x1, y + 5);
+            restore_cell(g, s, 53, y - 1);
+            restore_cell(g, s, 53, y + 5);
+            restore_cell(g, s, x1, y - 1);
+            restore_cell(g, s, x1, y + 5);
+            draw_plain(g, s, names[i], 55, y, COLOUR_SELECTED);
+        } else {
+            draw_text(g, s, names[i], 55, y, colours[i]);
+        }
+    }
+}
+
+/* The items again, over the viewport as the menu first drew it. */
+void liero_draw_menu_items(struct liero_game *g, unsigned char pixels[LIERO_PIXELS], int row)
+{
+    int x, y;
+    for (y = 20; y < 44; y++)
+        for (x = 53; x < 101; x++)
+            restore_cell(g, pixels, x, y);
+    draw_items(g, pixels, row);
+}
+
+static void draw_texts(struct liero_game *g)
 {
     char current[40];
-    int w = text_width(g, "NEW GAME"), i = 0, n;
-    /* The selected item stands on a black bar with its corners cut. */
-    fill(g->screen, 53, 20, 55 + w, 26);
-    restore_cell(g, 53, 20);
-    restore_cell(g, 53, 26);
-    restore_cell(g, 55 + w, 20);
-    restore_cell(g, 55 + w, 26);
-    draw_text(g, g->screen, "NEW GAME", 55, 21, COLOUR_SELECTED);
-    draw_text(g, g->screen, "OPTIONS", 55, 29, COLOUR_OPTIONS);
-    draw_text(g, g->screen, "QUIT TO OS", 55, 37, COLOUR_QUIT);
+    int i = 0, n;
+    draw_items(g, g->screen, 0);
     memcpy(current, "Current Options: ", 17);
     i = 17;
     for (n = 0; g->settings.options_name[n] && n < 8; n++)
@@ -229,7 +256,7 @@ void liero_draw_menu(struct liero_game *g)
     int i, j;
     liero_draw_views(g, g->screen);
     draw_panel(g);
-    draw_items(g);
+    draw_texts(g);
     fill(g->screen, 0, 151, 159, 157); /* the version, on a black bar over the left viewport's last rows */
     draw_plain(g, g->screen, "Liero v1.33 (c) Mets\204nEl\204imet 1998,1999", 2, 152, COLOUR_VERSION);
     for (i = 0; i < 2; i++) { /* each worm's score, under its viewport */
