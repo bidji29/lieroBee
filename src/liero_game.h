@@ -18,11 +18,18 @@
 #define LIERO_LEVEL_PAD 1024 /* the original reads a little beyond the last row; the program reads zeros there */
 #define LIERO_SPRITES 108    /* the 16 x 16 sprites of LIERO.CHR */
 #define LIERO_SETS 7
+#define LIERO_WEAPON_STATES 40
+#define LIERO_NAME_MAX 21
 
 /* Places in LIERO.EXE's data segment that more than one file reads. */
 #define LIERO_DS_FONT 0x19a6    /* the text font: 64 bytes a character (7 rows of 8 pixels, then the width at 63) */
 #define LIERO_DS_PALETTE 0x5826 /* the palette of the game (256 x 3 bytes, 0..63) */
 #define LIERO_DS_NEEDED (LIERO_DS_PALETTE + LIERO_PALETTE)
+/* The weapon screen's tables in the data segment. */
+#define LIERO_DS_VIEW_X 0x24      /* two words: where each worm's list stands, x */
+#define LIERO_DS_TEXT_COLOURS 0x206 /* weapon name, selected weapon name, DONE!, selected DONE! (colours) */
+#define LIERO_DS_WEAPON_NAMES 0x7e8 /* 14 bytes a weapon type: a length, then the letters */
+#define LIERO_DS_WEAPON_TYPE 0xa9d  /* the weapon type of each place (1..40) of the weapon list */
 
 /* The sets of colours the level routines test cells against: the first five are tables of LIERO.EXE, the last two are
    unions the original makes when it starts. */
@@ -54,6 +61,10 @@ struct liero_settings {
     unsigned char blood;        /* in percent */
     unsigned char shadows;
     unsigned char options_name[9]; /* the name of the options file, as a text */
+    unsigned char weapons[LIERO_WORMS][5];       /* each worm's five weapons, as places 1..40 of the weapon list */
+    unsigned char weapon_state[LIERO_WEAPON_STATES]; /* by weapon type: 0 is allowed (anything else is not) */
+    unsigned char keys[LIERO_WORMS][7];          /* each worm's keys: up, down, left, right, fire, change, jump */
+    unsigned char name[LIERO_WORMS][21];         /* a worm's name given in the file: a length, then the letters */
 };
 
 /* The constant tables of LIERO.EXE's data segment (more come as they are found). */
@@ -91,7 +102,15 @@ enum liero_event {
 enum liero_phase {
     LIERO_PHASE_START,      /* just started from DOS: the graphics mode is not set yet */
     LIERO_PHASE_MAKE_LEVEL, /* the random level behind the menu is being made; the screen stays blank */
-    LIERO_PHASE_MENU        /* the menu is on screen */
+    LIERO_PHASE_MENU,       /* the menu is on screen */
+    LIERO_PHASE_WEAPONS     /* NEW GAME was chosen: the weapon selection screen (liero_weapons.c) */
+};
+
+/* What each worm has chosen on the weapon screen. */
+struct liero_choice {
+    unsigned char row[LIERO_WORMS];  /* 0 Randomize, 1..5 a weapon, 6 DONE! */
+    unsigned char done[LIERO_WORMS]; /* DONE! was fired: the worm's list goes */
+    unsigned char place[LIERO_WORMS][5]; /* the places in the weapon list (1..40) */
 };
 
 struct liero_game {
@@ -110,7 +129,16 @@ struct liero_game {
     unsigned char screen[LIERO_PIXELS];     /* the menu as the original draws it */
     unsigned char palette[LIERO_PALETTE];   /* its palette when fully faded in */
     unsigned long black_steps;              /* steps the screen stays black while the level is made */
+    unsigned long menu_lag;                 /* steps the menu's picture and fade come later than the black ones end */
     unsigned long events[LIERO_EV_COUNT];   /* what the level took to make, counted */
+
+    struct liero_file names_file;            /* NAMES.DAT */
+    unsigned char names[LIERO_WORMS][LIERO_NAME_MAX]; /* the worms' names, as texts */
+    unsigned char weapons_base[LIERO_PIXELS]; /* the weapon screen without its lists */
+    struct liero_choice choice[4];            /* the choices after this step, and after the three steps before */
+    unsigned char keys_before[LIERO_KEYS];    /* the keys of the step before */
+    unsigned char menu_row;                   /* the menu's selected item */
+    unsigned long enter_frame;                /* the step NEW GAME was chosen on */
 };
 
 /* liero_files.c: 0 when a file is not what the program expects. */
@@ -130,5 +158,15 @@ void liero_make_level(struct liero_game *game);
 
 /* liero_menu.c: the menu's screen and palette, from the level. */
 void liero_draw_menu(struct liero_game *game);
+void liero_draw_views(const struct liero_game *game, unsigned char pixels[LIERO_PIXELS]);
+/* liero_menu.c: the weapon screen (picture, with the lists of a choice), made once the menu is. */
+void liero_draw_weapons(struct liero_game *game, const struct liero_choice *choice, unsigned char pixels[LIERO_PIXELS],
+                        int lists);
+/* liero_weapons.c: the weapon screen's steps. */
+void liero_weapons_begin(struct liero_game *game);
+void liero_weapons_keys(struct liero_game *game, const unsigned char keys[LIERO_KEYS]);
+/* The choices as the screen shows them at this step; 0 when the screen is not redrawn (every worm is done). */
+int liero_weapons_shown(const struct liero_game *game, struct liero_choice *shown);
+void liero_weapons_palette(const struct liero_game *game, unsigned long since, unsigned char palette[LIERO_PALETTE]);
 
 #endif

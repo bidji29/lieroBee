@@ -15,6 +15,16 @@
 /* The menu's picture goes on screen this many steps after it starts to fade in. */
 #define PICTURE_AT 2
 
+/* The keys of the menu that matter here: the arrows choose an item, Enter takes it; NEW GAME is the first. */
+#define KEY_ENTER 28
+#define KEY_UP 200
+#define KEY_DOWN 208
+#define MENU_ITEMS 3
+/* After Enter on NEW GAME, the menu fades out (this many steps) and the weapon screen's first black step comes. */
+#define MENU_LEAVES 34
+/* ... and fades out from the third step after Enter. */
+#define MENU_FADES 3
+
 struct liero_game *liero_new(const struct liero_data *data)
 {
     struct liero_game *game = calloc(1, sizeof(*game));
@@ -24,6 +34,7 @@ struct liero_game *liero_new(const struct liero_data *data)
     game->start_time = data->start_time;
     game->exe = data->exe;
     game->chr = data->chr;
+    game->names_file = data->names;
     game->ds = liero_data_segment(&data->exe);
     if (!game->ds || !liero_read_settings(&game->settings, &data->settings) ||
         !liero_read_tables(&game->tables, &data->exe)) {
@@ -59,10 +70,35 @@ static void menu_palette(const struct liero_game *game, unsigned long step, unsi
     }
 }
 
+/* How many steps the menu has been drawn at a step, its picture and fade lagging the black ones by menu_lag. */
+static unsigned long menu_step(const struct liero_game *game, unsigned long frame)
+{
+    unsigned long since = frame - game->black_steps - 1;
+    return since > game->menu_lag ? since - game->menu_lag : 0;
+}
+
+static int pressed(const unsigned char keys[LIERO_KEYS], const unsigned char before[LIERO_KEYS], int key)
+{
+    return (keys[key >> 3] >> (key & 7) & 1) && !(before[key >> 3] >> (key & 7) & 1);
+}
+
+/* The menu reads its keys once the picture is there: the arrows move the selected item, Enter on NEW GAME leaves. */
+static void menu_keys(struct liero_game *game, const unsigned char keys[LIERO_KEYS])
+{
+    if (pressed(keys, game->keys_before, KEY_DOWN))
+        game->menu_row = (unsigned char)((game->menu_row + 1) % MENU_ITEMS);
+    if (pressed(keys, game->keys_before, KEY_UP))
+        game->menu_row = (unsigned char)((game->menu_row + MENU_ITEMS - 1) % MENU_ITEMS);
+    if (pressed(keys, game->keys_before, KEY_ENTER) && game->menu_row == 0) {
+        game->phase = LIERO_PHASE_WEAPONS;
+        game->enter_frame = game->frame;
+        liero_weapons_begin(game);
+    }
+}
+
 int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], unsigned char pixels[LIERO_PIXELS],
                unsigned char palette[LIERO_PALETTE])
 {
-    (void)keys; /* the original reads no key before its menu is there */
     if (!game)
         return 0;
     game->frame++;
@@ -84,14 +120,47 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
             game->phase = LIERO_PHASE_MENU;
         break;
     case LIERO_PHASE_MENU:
+    case LIERO_PHASE_WEAPONS:
         break;
     }
-    if (game->phase == LIERO_PHASE_MENU && game->frame - game->black_steps - 1 == PICTURE_AT)
-        memcpy(pixels, game->screen, LIERO_PIXELS);
-    if (game->phase == LIERO_PHASE_MENU)
-        menu_palette(game, game->frame - game->black_steps - 1, palette);
-    else
+    if (game->phase == LIERO_PHASE_MENU && menu_step(game, game->frame) >= PICTURE_AT)
+        menu_keys(game, keys);
+    if (game->phase == LIERO_PHASE_WEAPONS && game->frame > game->enter_frame) {
+        unsigned long since = game->frame - game->enter_frame;
+        if (since >= MENU_LEAVES) {
+            since -= MENU_LEAVES;
+            struct liero_choice shown;
+            liero_weapons_keys(game, keys);
+            if (since == 12)
+                liero_draw_weapons(game, &game->choice[0], pixels, 0);
+            else if (since > 12 && liero_weapons_shown(game, &shown))
+                liero_draw_weapons(game, &shown, pixels, 1);
+            if (since > 12 && !liero_weapons_shown(game, &shown))
+                memcpy(palette, game->palette, LIERO_PALETTE); /* every worm is done: the palette is reset */
+            else
+                liero_weapons_palette(game, since, palette);
+        } else if (since >= MENU_FADES) {
+            /* The menu fades out: its palette as it was two steps after NEW GAME, the swing stopped, by 32nds less and
+               less (31 on the third step). */
+            unsigned long left = MENU_LEAVES - since;
+            int i;
+            menu_palette(game, menu_step(game, game->enter_frame + 2), palette);
+            for (i = 0; i < LIERO_PALETTE; i++)
+                palette[i] = (unsigned char)(palette[i] * left / FADE_STEPS);
+        } else {
+            menu_palette(game, menu_step(game, game->frame), palette);
+        }
+    } else if (game->phase == LIERO_PHASE_MENU || game->phase == LIERO_PHASE_WEAPONS) {
+        unsigned long step = menu_step(game, game->frame);
+        if (step == PICTURE_AT)
+            memcpy(pixels, game->screen, LIERO_PIXELS);
+        else if (step == PICTURE_AT - 1 && game->frame - game->black_steps - 1 >= game->menu_lag)
+            memcpy(pixels, game->weapons_base, LIERO_PIXELS); /* drawn in two goes: viewports and status, then the menu */
+        menu_palette(game, step, palette);
+    } else {
         memcpy(palette, game->vga.dac, LIERO_PALETTE);
+    }
+    memcpy(game->keys_before, keys, LIERO_KEYS);
     return 1;
 }
 

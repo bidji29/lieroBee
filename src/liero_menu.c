@@ -1,7 +1,9 @@
 /* The main menu as the original draws it once the level is made: the two viewports on the level (both from its top left
    corner, 158 x 158 pixels), the menu's texts over them, a status area under them with the level's map. The texts are
    drawn with the font of LIERO.EXE's data segment: 64 bytes a character (7 rows of 8 pixels, then the width), a
-   shadow one pixel down and right first, as the original's text routine (LIERO.EXE 0x11779) is called. */
+   shadow one pixel down and right first, as the original's text routine (LIERO.EXE 0x11779) is called.
+   Then the weapon selection screen that NEW GAME leads to (LIERO.EXE 0xaa0a): the same viewports, a title, each worm's
+   name over its viewport, a list of weapons by each worm. */
 
 #include <string.h>
 
@@ -40,7 +42,7 @@ static int text_width(const struct liero_game *g, const char *s)
     return w;
 }
 
-static void draw_plain(struct liero_game *g, const char *s, int x, int y, int colour)
+static void draw_plain(const struct liero_game *g, unsigned char *screen, const char *s, int x, int y, int colour)
 {
     for (; *s; s++) {
         const unsigned char *glyph = glyph_of(g, (unsigned char)*s);
@@ -51,16 +53,16 @@ static void draw_plain(struct liero_game *g, const char *s, int x, int y, int co
             for (col = 0; col < 8; col++) {
                 int px = x + col, py = y + row;
                 if (glyph[row * 8 + col] && px >= 0 && px < SCREEN_W && py >= 0 && py < LIERO_HEIGHT)
-                    g->screen[py * SCREEN_W + px] = (unsigned char)colour;
+                    screen[py * SCREEN_W + px] = (unsigned char)colour;
             }
         x += glyph[63];
     }
 }
 
-static void draw_text(struct liero_game *g, const char *s, int x, int y, int colour)
+static void draw_text(const struct liero_game *g, unsigned char *screen, const char *s, int x, int y, int colour)
 {
-    draw_plain(g, s, x + 1, y + 1, 0);
-    draw_plain(g, s, x, y, colour);
+    draw_plain(g, screen, s, x + 1, y + 1, 0);
+    draw_plain(g, screen, s, x, y, colour);
 }
 
 /* A number as text, with a trailing percent sign if asked. */
@@ -110,12 +112,13 @@ static void draw_panel(struct liero_game *g)
     values[10] = on_off(s->screen_sync);
     values[11] = on_off(s->load_change);
     for (i = 0; i < 15; i++)
-        draw_text(g, labels[i], 180, 21 + 8 * i, COLOUR_PANEL);
+        draw_text(g, g->screen, labels[i], 180, 21 + 8 * i, COLOUR_PANEL);
     for (i = 0; i < 12; i++) /* the values stand round a centre, 279 */
-        draw_text(g, values[i], 279 - (text_width(g, values[i]) + 1) / 2, 21 + 8 * i, COLOUR_PANEL);
+        draw_text(g, g->screen, values[i], 279 - (text_width(g, values[i]) + 1) / 2, 21 + 8 * i, COLOUR_PANEL);
 }
 
-static void fill(struct liero_game *g, int x0, int y0, int x1, int y1)
+/* A black rectangle, both corners included. */
+static void fill(unsigned char *screen, int x0, int y0, int x1, int y1)
 {
     int x, y;
     if (x0 < 0)
@@ -128,7 +131,7 @@ static void fill(struct liero_game *g, int x0, int y0, int x1, int y1)
         y1 = LIERO_HEIGHT - 1;
     for (y = y0; y <= y1; y++)
         for (x = x0; x <= x1; x++)
-            g->screen[y * SCREEN_W + x] = 0;
+            screen[y * SCREEN_W + x] = 0;
 }
 
 /* Puts back the level's cell under a pixel of the left viewport (a pixel that was filled black). */
@@ -143,22 +146,22 @@ static void draw_items(struct liero_game *g)
     char current[40];
     int w = text_width(g, "NEW GAME"), i = 0, n;
     /* The selected item stands on a black bar with its corners cut. */
-    fill(g, 53, 20, 55 + w, 26);
+    fill(g->screen, 53, 20, 55 + w, 26);
     restore_cell(g, 53, 20);
     restore_cell(g, 53, 26);
     restore_cell(g, 55 + w, 20);
     restore_cell(g, 55 + w, 26);
-    draw_text(g, "NEW GAME", 55, 21, COLOUR_SELECTED);
-    draw_text(g, "OPTIONS", 55, 29, COLOUR_OPTIONS);
-    draw_text(g, "QUIT TO OS", 55, 37, COLOUR_QUIT);
+    draw_text(g, g->screen, "NEW GAME", 55, 21, COLOUR_SELECTED);
+    draw_text(g, g->screen, "OPTIONS", 55, 29, COLOUR_OPTIONS);
+    draw_text(g, g->screen, "QUIT TO OS", 55, 37, COLOUR_QUIT);
     memcpy(current, "Current Options: ", 17);
     i = 17;
     for (n = 0; g->settings.options_name[n] && n < 8; n++)
         current[i++] = (char)g->settings.options_name[n];
     current[i] = 0;
-    draw_text(g, current, 35, 65, COLOUR_CURRENT);
-    draw_text(g, "S - Save Options", 35, 73, COLOUR_SAVE);
-    draw_text(g, "L - Load Options", 35, 80, COLOUR_SAVE);
+    draw_text(g, g->screen, current, 35, 65, COLOUR_CURRENT);
+    draw_text(g, g->screen, "S - Save Options", 35, 73, COLOUR_SAVE);
+    draw_text(g, g->screen, "L - Load Options", 35, 80, COLOUR_SAVE);
 }
 
 /* The palette once the menu has faded in: the game's own, with the worms' colours made over it. */
@@ -174,25 +177,136 @@ static void make_palette(struct liero_game *g)
     memcpy(g->vga.dac, first, LIERO_PALETTE);
 }
 
-void liero_draw_menu(struct liero_game *g)
+/* The picture the weapon screen starts from, which is also the menu's picture a step before its texts: the two viewports of
+   the level (rows 0..157), then the menu's status area as it is. */
+static void weapons_base(struct liero_game *g)
 {
-    int x, y, i, j;
-    memset(g->screen, 0, sizeof(g->screen));
+    unsigned char *s = g->weapons_base;
+    int x, y;
+    memcpy(s, g->screen, LIERO_PIXELS);
+    for (y = 0; y < VIEW_SIZE; y++)
+        for (x = 0; x < SCREEN_W; x++) {
+            if (x == 158 || x == 159 || x >= 318)
+                s[y * SCREEN_W + x] = 0;
+            else
+                s[y * SCREEN_W + x] = g->level[y * LIERO_LEVEL_W + (x < 158 ? x : x - 160)];
+        }
+}
+
+/* The original's black bar behind a text: `width` is the text's, the bar is 3 wider, 7 high, its four corners cut (the
+   picture under them stays). */
+static void bar(const struct liero_game *g, unsigned char *s, int x, int y, int width)
+{
+    int x1 = x + width + 2, y1 = y + 6, i;
+    int corner[4][2];
+    corner[0][0] = x, corner[0][1] = y;
+    corner[1][0] = x1, corner[1][1] = y;
+    corner[2][0] = x, corner[2][1] = y1;
+    corner[3][0] = x1, corner[3][1] = y1;
+    fill(s, x, y, x1, y1);
+    for (i = 0; i < 4; i++)
+        if (corner[i][0] >= 0 && corner[i][0] < SCREEN_W && corner[i][1] >= 0 && corner[i][1] < LIERO_HEIGHT)
+            s[corner[i][1] * SCREEN_W + corner[i][0]] = g->weapons_base[corner[i][1] * SCREEN_W + corner[i][0]];
+}
+
+/* The two viewports on the level, on a black screen. */
+void liero_draw_views(const struct liero_game *g, unsigned char pixels[LIERO_PIXELS])
+{
+    int x, y;
+    memset(pixels, 0, LIERO_PIXELS);
     for (y = 0; y < VIEW_SIZE; y++)
         for (x = 0; x < VIEW_SIZE; x++) {
-            g->screen[y * SCREEN_W + x] = g->level[y * LIERO_LEVEL_W + x];
-            g->screen[y * SCREEN_W + 160 + x] = g->level[y * LIERO_LEVEL_W + x];
+            pixels[y * SCREEN_W + x] = g->level[y * LIERO_LEVEL_W + x];
+            pixels[y * SCREEN_W + 160 + x] = g->level[y * LIERO_LEVEL_W + x];
         }
+}
+
+void liero_draw_menu(struct liero_game *g)
+{
+    int i, j;
+    liero_draw_views(g, g->screen);
     draw_panel(g);
     draw_items(g);
-    fill(g, 0, 151, 159, 157); /* the version, on a black bar over the left viewport's last rows */
-    draw_plain(g, "Liero v1.33 (c) Mets\204nEl\204imet 1998,1999", 2, 152, COLOUR_VERSION);
+    fill(g->screen, 0, 151, 159, 157); /* the version, on a black bar over the left viewport's last rows */
+    draw_plain(g, g->screen, "Liero v1.33 (c) Mets\204nEl\204imet 1998,1999", 2, 152, COLOUR_VERSION);
     for (i = 0; i < 2; i++) { /* each worm's score, under its viewport */
-        draw_text(g, "Kills: 0", 218 * i, 171, COLOUR_KILLS);
-        draw_text(g, "Lives: 0", 218 * i, 178, COLOUR_LIVES);
+        draw_text(g, g->screen, "Kills: 0", 218 * i, 171, COLOUR_KILLS);
+        draw_text(g, g->screen, "Lives: 0", 218 * i, 178, COLOUR_LIVES);
     }
     for (j = 0; j < 35; j++) /* the map: every tenth cell of every tenth row of the level */
         for (i = 0; i < 51; i++)
             g->screen[(162 + j) * SCREEN_W + 134 + i] = g->level[(5 + 10 * j) * LIERO_LEVEL_W + 5 + 10 * i];
     make_palette(g);
+    /* Ahead of NEW GAME: the weapon screen's picture without its lists is the viewports as they are in the game. */
+    weapons_base(g);
+}
+
+/* ---- the weapon selection screen ---- */
+
+static unsigned ds_word(const struct liero_game *g, unsigned at)
+{
+    return (unsigned)(g->ds[at] | g->ds[at + 1] << 8);
+}
+
+/* A Pascal string of the data segment as a text. */
+static void pascal_text(const unsigned char *p, char out[16])
+{
+    unsigned n = p[0];
+    if (n > 14)
+        n = 14;
+    memcpy(out, p + 1, n);
+    out[n] = 0;
+}
+
+/* One worm's list: Randomize, five weapons and DONE!, the selected line on a black bar and without a shadow, the others
+   with one. Lines are 8 pixels apart from y 29; a worm that is done has no list. */
+static void draw_list(struct liero_game *g, unsigned char *s, const struct liero_choice *c, int worm)
+{
+    int x = (int)ds_word(g, LIERO_DS_VIEW_X + 2 * worm), slot, w, sel = c->row[worm];
+    char text[16];
+    if (c->done[worm])
+        return;
+    for (slot = 1; slot <= 5; slot++) {
+        unsigned place = c->place[worm][slot - 1], type = g->ds[LIERO_DS_WEAPON_TYPE + place];
+        pascal_text(g->ds + LIERO_DS_WEAPON_NAMES + 14 * type, text);
+        w = text_width(g, text);
+        if (sel == slot)
+            bar(g, s, x - 2, 28 + 8 * slot, w);
+        else
+            draw_plain(g, s, text, x + 1, 30 + 8 * slot, 0);
+        draw_plain(g, s, text, x, 29 + 8 * slot, g->ds[LIERO_DS_TEXT_COLOURS + (sel == slot)]);
+    }
+    w = text_width(g, "DONE!");
+    if (sel == 6)
+        bar(g, s, x - 2, 76, w);
+    else
+        draw_plain(g, s, "DONE!", x + 1, 78, 0);
+    draw_plain(g, s, "DONE!", x, 77, g->ds[LIERO_DS_TEXT_COLOURS + 2 + (sel == 6)]);
+    w = text_width(g, "Randomize");
+    if (sel == 0)
+        bar(g, s, x - 2, 28, w);
+    else
+        draw_plain(g, s, "Randomize", x + 1, 30, 0);
+    /* The unselected line's text starts with the colour 57 ('9') in the original: an escape in its string, which
+       the reference shows (the selected line is the colour 168). */
+    draw_plain(g, s, "Randomize", x, 29, sel == 0 ? 168 : 57);
+}
+
+void liero_draw_weapons(struct liero_game *g, const struct liero_choice *c, unsigned char pixels[LIERO_PIXELS], int lists)
+{
+    static const char title[] = "Select your weapons:";
+    int worm;
+    memcpy(pixels, g->weapons_base, LIERO_PIXELS);
+    bar(g, pixels, 114, 2, text_width(g, title));
+    draw_plain(g, pixels, title, 116, 3, 50);
+    for (worm = 0; worm < LIERO_WORMS; worm++) {
+        int x = (int)ds_word(g, LIERO_DS_VIEW_X + 2 * worm), w = text_width(g, (const char *)g->names[worm]);
+        int half = (w + 3) / 2; /* the original's text width is 3 more than the letters' */
+        bar(g, pixels, x + 29 - half, 17, w);
+        draw_plain(g, pixels, (const char *)g->names[worm], x + 31 - half, 18, g->ds[0x68 + worm] + 2);
+    }
+    draw_plain(g, pixels, "Level: Random", 0, 162, 50);
+    if (lists)
+        for (worm = 0; worm < LIERO_WORMS; worm++)
+            draw_list(g, pixels, c, worm);
 }

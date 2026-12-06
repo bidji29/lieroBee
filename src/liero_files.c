@@ -39,7 +39,14 @@
 #define SETTINGS_BLOOD 14
 #define SETTINGS_SHADOWS 19
 #define SETTINGS_OPTIONS_NAME 0x7b
-#define SETTINGS_NEEDED (SETTINGS_OPTIONS_NAME + 9)
+/* The weapon screen's: LIERO.DAT is read to LIERO.EXE's data segment from offset 0x669c on, so these are the offsets of
+   the variables that the weapon screen's code (LIERO.EXE 0xaa0a) reads: 0x66dd the weapons, 0x66af the weapon types'
+   states, 0x6720 the keys, 0x66ec and 0x6701 the worms' names. */
+#define SETTINGS_WEAPON_STATE 19
+#define SETTINGS_WEAPONS 65 /* a worm's weapons are places 1..5 from here, five bytes a worm */
+#define SETTINGS_NAME 80    /* two names of 21 bytes: a length, then the letters */
+#define SETTINGS_KEYS 132   /* seven keys a worm, as Liero numbers them */
+#define SETTINGS_NEEDED (SETTINGS_KEYS + 14)
 
 int liero_read_settings(struct liero_settings *settings, const struct liero_file *file)
 {
@@ -64,6 +71,14 @@ int liero_read_settings(struct liero_settings *settings, const struct liero_file
         len = 8;
     memset(settings->options_name, 0, sizeof(settings->options_name));
     memcpy(settings->options_name, d + SETTINGS_OPTIONS_NAME + 1, len);
+    for (len = 0; len < LIERO_WORMS; len++) {
+        memcpy(settings->weapons[len], d + SETTINGS_WEAPONS + 5 * len + 1, 5);
+        memcpy(settings->keys[len], d + SETTINGS_KEYS + 7 * len, 7);
+        memcpy(settings->name[len], d + SETTINGS_NAME + 21 * len, 21);
+        if (settings->name[len][0] > 20)
+            settings->name[len][0] = 0;
+    }
+    memcpy(settings->weapon_state, d + SETTINGS_WEAPON_STATE, LIERO_WEAPON_STATES);
     return 1;
 }
 

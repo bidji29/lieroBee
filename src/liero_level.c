@@ -49,6 +49,37 @@ static uint32_t clock_seed(long long start_time, unsigned ticks)
 #define SPRITE_DIRT_TEXTURE_A 73 /* two textures that the original draws at random: 0xa0 + Random(4), dark dirt */
 #define SPRITE_DIRT_TEXTURE_B 74
 
+/* A worm that LIERO.DAT gives no name takes a line of NAMES.DAT: line number Random(the number of lines), the first
+   line being number 0, cut to 20 letters. */
+static void pick_names(struct liero_game *g)
+{
+    const unsigned char *d = g->names_file.data;
+    size_t size = g->names_file.size, i;
+    unsigned lines = 0;
+    int w;
+    for (i = 0; i < size; i++)
+        if (d[i] == '\n')
+            lines++;
+    if (size && d[size - 1] != '\n')
+        lines++;
+    for (w = 0; w < LIERO_WORMS; w++) {
+        unsigned n;
+        memset(g->names[w], 0, sizeof(g->names[w]));
+        if (g->settings.name[w][0]) {
+            memcpy(g->names[w], g->settings.name[w] + 1, g->settings.name[w][0]);
+            continue;
+        }
+        if (!lines)
+            continue;
+        n = rnd(g, lines);
+        for (i = 0; i < size && n; i++)
+            if (d[i] == '\n')
+                n--;
+        for (n = 0; i < size && d[i] != '\r' && d[i] != '\n' && n < 20; i++, n++)
+            g->names[w][n] = d[i];
+    }
+}
+
 static int load_sprites(struct liero_game *g)
 {
     const unsigned char *chr = g->chr.data + CHR_SPRITES_AT;
@@ -60,11 +91,12 @@ static int load_sprites(struct liero_game *g)
             for (x = 0; x < 16; x++)
                 g->sprites[s * 256 + x * 16 + y] = chr[s * 256 + y * 16 + x];
     g->seed = clock_seed(g->start_time, TICKS_AT_LOAD);
-    /* The original draws six textures a pixel. These two are the third and the fourth draw of each six, and the clock's
-       tick for this Randomize is the first after DOS started: both found by fitting the textures seen in the reference
-       frames (the code's listing reads as if they were the first and the second), not by reading the code. */
-    rnd(g, 4);
-    rnd(g, 4);
+    /* The first two draws after this Randomize are the worms' names (LIERO.EXE 0xbf86, called at 0xf3d3 for a worm
+       whose name LIERO.DAT leaves empty): they were the two draws this file once skipped. After them the original
+       draws six textures a pixel. These two are the third and the fourth draw of each six, and the clock's tick for this
+       Randomize is the first after DOS started: both found by fitting the textures seen in the reference frames (the
+       code's listing reads as if they were the first and the second), not by reading the code. */
+    pick_names(g);
     for (p = 0; p < 256; p++) {
         g->sprites[SPRITE_DIRT_TEXTURE_A * 256 + p] = (unsigned char)(0xa0 + rnd(g, 4));
         g->sprites[SPRITE_DIRT_TEXTURE_B * 256 + p] = (unsigned char)(0xa0 + rnd(g, 4));
@@ -392,4 +424,7 @@ void liero_make_level(struct liero_game *g)
     }
     shade_edges(g);
     g->black_steps = level_steps(g);
+    /* Fitted, not understood (like the odd tick above): when the start tick is odd the reference shows nothing of the menu
+       one step longer, held-1's frames 66 and 67 being black where the other scripts' second step is the viewports. */
+    g->menu_lag = (unsigned long)(start_tick(g->start_time) & 1);
 }
