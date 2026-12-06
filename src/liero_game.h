@@ -104,7 +104,8 @@ enum liero_phase {
     LIERO_PHASE_START,      /* just started from DOS: the graphics mode is not set yet */
     LIERO_PHASE_MAKE_LEVEL, /* the random level behind the menu is being made; the screen stays blank */
     LIERO_PHASE_MENU,       /* the menu is on screen */
-    LIERO_PHASE_WEAPONS     /* NEW GAME was chosen: the weapon selection screen (liero_weapons.c) */
+    LIERO_PHASE_WEAPONS,    /* NEW GAME was chosen: the weapon selection screen (liero_weapons.c) */
+    LIERO_PHASE_GAME        /* both worms chose DONE!: the game (liero_play.c) */
 };
 
 /* What each worm has chosen on the weapon screen. */
@@ -143,6 +144,8 @@ struct liero_game {
     unsigned char menu_rows[3];               /* the selected item after this step, and after the two steps before */
     unsigned char menu_shown;                 /* the item the screen shows selected */
     unsigned long enter_frame;                /* the step NEW GAME was chosen on */
+    unsigned long game_frame;                 /* the first step of the game */
+    int loading_drawn;                        /* the length of the loading bar on the screen */
     int view[LIERO_WORMS][2];                 /* where each worm's viewport starts on the level: x, y */
 };
 
@@ -169,6 +172,12 @@ void liero_draw_menu_items(struct liero_game *game, unsigned char pixels[LIERO_P
 /* liero_menu.c: the weapon screen (picture, with the lists of a choice), made once the menu is. */
 void liero_draw_weapons(struct liero_game *game, const struct liero_choice *choice, unsigned char pixels[LIERO_PIXELS],
                         int lists);
+/* liero_menu.c: the game's first screen, and its loading bars. */
+void liero_draw_game(struct liero_game *game, unsigned char pixels[LIERO_PIXELS]);
+void liero_draw_loading(struct liero_game *game, unsigned char pixels[LIERO_PIXELS], int length);
+/* liero_play.c: the game's steps (gs counts from its first screen). */
+int liero_loading_length(unsigned long gs);
+void liero_game_palette(const struct liero_game *game, unsigned long gs, unsigned char palette[LIERO_PALETTE]);
 /* liero_weapons.c: the weapon screen's steps. */
 void liero_weapons_begin(struct liero_game *game);
 void liero_weapons_keys(struct liero_game *game, const unsigned char keys[LIERO_KEYS]);

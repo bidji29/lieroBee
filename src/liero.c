@@ -120,6 +120,7 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
         break;
     case LIERO_PHASE_MENU:
     case LIERO_PHASE_WEAPONS:
+    case LIERO_PHASE_GAME:
         break;
     }
     if (game->phase == LIERO_PHASE_MENU && menu_step(game, game->frame) >= PICTURE_AT)
@@ -128,7 +129,19 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
     game->menu_rows[2] = game->menu_rows[1];
     game->menu_rows[1] = game->menu_rows[0];
     game->menu_rows[0] = game->menu_row;
-    if (game->phase == LIERO_PHASE_WEAPONS && game->frame > game->enter_frame) {
+    if (game->phase == LIERO_PHASE_GAME) {
+        unsigned long gs = game->frame - game->game_frame;
+        int length = liero_loading_length(gs);
+        if (gs == 0) {
+            liero_draw_game(game, pixels);
+            game->loading_drawn = 0;
+        }
+        if (length != game->loading_drawn) {
+            liero_draw_loading(game, pixels, length);
+            game->loading_drawn = length;
+        }
+        liero_game_palette(game, gs, palette);
+    } else if (game->phase == LIERO_PHASE_WEAPONS && game->frame > game->enter_frame) {
         unsigned long since = game->frame - game->enter_frame;
         if (since >= MENU_LEAVES) {
             since -= MENU_LEAVES;
@@ -138,9 +151,11 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
                 liero_draw_weapons(game, &game->choice[0], pixels, 0);
             else if (since > 12 && liero_weapons_shown(game, &shown))
                 liero_draw_weapons(game, &shown, pixels, 1);
-            if (since > 12 && !liero_weapons_shown(game, &shown))
+            if (since > 12 && !liero_weapons_shown(game, &shown)) {
                 memcpy(palette, game->palette, LIERO_PALETTE); /* every worm is done: the palette is reset */
-            else
+                game->phase = LIERO_PHASE_GAME;               /* and the game's first screen comes next */
+                game->game_frame = game->frame + 1;
+            } else
                 liero_weapons_palette(game, since, palette);
         } else if (since >= MENU_FADES) {
             /* The menu fades out from the second step after NEW GAME: its palette, the swing back to its first place, by

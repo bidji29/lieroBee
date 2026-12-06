@@ -24,6 +24,8 @@
 #define COLOUR_VERSION 19
 #define COLOUR_KILLS 10
 #define COLOUR_LIVES 6
+#define COLOUR_HEALTH 255
+#define COLOUR_LOADING 234
 
 static const unsigned char *glyph_of(const struct liero_game *g, int c)
 {
@@ -270,6 +272,44 @@ void liero_draw_menu(struct liero_game *g)
     /* Ahead of NEW GAME: the weapon screen's picture without its lists is the viewports as they are in the game. */
     base_picture(g, g->views_base, 1);
     base_picture(g, g->weapons_base, 0);
+}
+
+/* ---- the game's first screen ---- */
+
+/* The first screen of the game (the one after the weapon selection): the two viewports on the level as they were on
+   the weapon screen (nothing of the worms is drawn yet: they come once the loading bar is full), and under them the
+   status area as the menu had it (each worm's kills, lives, and the level's map in the middle), with the lives the game
+   starts with and, over a line each, a worm's health, 100 cells wide, in the colour 255 (the loading bar over it:
+   liero_draw_loading). */
+void liero_draw_game(struct liero_game *g, unsigned char pixels[LIERO_PIXELS])
+{
+    char lives[16] = "Lives: ";
+    int worm, x;
+    memcpy(pixels, g->weapons_base, LIERO_PIXELS);
+    memcpy(pixels + VIEW_SIZE * SCREEN_W, g->screen + VIEW_SIZE * SCREEN_W, LIERO_PIXELS - VIEW_SIZE * SCREEN_W);
+    number_text(lives + 7, g->settings.lives, 0);
+    for (worm = 0; worm < LIERO_WORMS; worm++) {
+        fill(pixels, 218 * worm, 178, 218 * worm + 59, 184); /* "Lives: 0" of the menu */
+        draw_text(g, pixels, lives, 218 * worm, 178, COLOUR_LIVES);
+        for (x = 0; x < 100; x++) {
+            pixels[166 * SCREEN_W + 218 * worm + x] = COLOUR_HEALTH;
+            pixels[167 * SCREEN_W + 218 * worm + x] = COLOUR_HEALTH;
+        }
+    }
+}
+
+/* The loading bar of each worm, `length` cells long, two lines high over the health: its colour goes from 234 to 244 as
+   it fills, a colour a tenth. */
+void liero_draw_loading(struct liero_game *g, unsigned char pixels[LIERO_PIXELS], int length)
+{
+    int worm, x;
+    (void)g;
+    for (worm = 0; worm < LIERO_WORMS; worm++)
+        for (x = 0; x < 100; x++) {
+            unsigned char c = x < length ? (unsigned char)(COLOUR_LOADING + length / 10) : 0;
+            pixels[161 * SCREEN_W + 218 * worm + x] = c;
+            pixels[162 * SCREEN_W + 218 * worm + x] = c;
+        }
 }
 
 /* ---- the weapon selection screen ---- */
