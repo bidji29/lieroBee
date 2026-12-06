@@ -4,10 +4,35 @@
 #ifndef LIERO_GAME_H
 #define LIERO_GAME_H
 
+#include <stdint.h>
+
 #include "liero.h"
 
 #define LIERO_WORMS 2
 #define LIERO_COLOURS 256
+
+/* The random level: 504 x 350 cells, one byte each, which is the palette index drawn for the cell. */
+#define LIERO_LEVEL_W 504
+#define LIERO_LEVEL_H 350
+#define LIERO_LEVEL_CELLS (LIERO_LEVEL_W * LIERO_LEVEL_H)
+#define LIERO_LEVEL_PAD 1024 /* the original reads a little beyond the last row; the program reads zeros there */
+#define LIERO_SPRITES 108    /* the 16 x 16 sprites of LIERO.CHR */
+#define LIERO_SETS 7
+
+/* Places in LIERO.EXE's data segment that more than one file reads. */
+#define LIERO_DS_FONT 0x19a6    /* the text font: 64 bytes a character (7 rows of 8 pixels, then the width at 63) */
+#define LIERO_DS_PALETTE 0x5826 /* the palette of the game (256 x 3 bytes, 0..63) */
+#define LIERO_DS_NEEDED (LIERO_DS_PALETTE + LIERO_PALETTE)
+
+/* The sets of colours the level routines test cells against: the first five are tables of LIERO.EXE, the last two are
+   unions the original makes when it starts. */
+#define LIERO_SET_DIRT 0   /* dirt, and the colour a tunnel's edge turns to */
+#define LIERO_SET_DIRT2 1  /* the second kind of dirt */
+#define LIERO_SET_ROCK 2   /* rock, which nothing may be put on */
+#define LIERO_SET_SOLID 3  /* unused so far */
+#define LIERO_SET_DARK 4   /* the dark texture's colours */
+#define LIERO_SET_DIGGABLE 5 /* dirt, second dirt and rock */
+#define LIERO_SET_ANY_DIRT 6 /* dirt and second dirt */
 
 /* The VGA's colour registers (the DAC): what the program shows as the palette. */
 struct liero_vga {
@@ -17,6 +42,18 @@ struct liero_vga {
 /* What the program reads of LIERO.DAT, the settings it starts with (more fields come as they are found). */
 struct liero_settings {
     unsigned char worm_colour[LIERO_WORMS][3]; /* each worm's own colour: red, green, blue, 0..63 */
+    unsigned char max_bonuses;
+    unsigned char loading_times; /* in percent */
+    unsigned char lives;
+    unsigned char names_on_bonuses;
+    unsigned char map;
+    unsigned char screen_sync;
+    unsigned char load_change;
+    unsigned char regenerate_level;
+    unsigned char random_level; /* the level is made at random (otherwise it is read from a file) */
+    unsigned char blood;        /* in percent */
+    unsigned char shadows;
+    unsigned char options_name[9]; /* the name of the options file, as a text */
 };
 
 /* The constant tables of LIERO.EXE's data segment (more come as they are found). */
@@ -27,26 +64,42 @@ struct liero_tables {
     unsigned char colour_cycle[LIERO_WORMS]; /* where six entries repeat the three middle shades */
     unsigned char colour_swing[LIERO_WORMS]; /* where four entries swing through the upper shades */
     unsigned char colour_swing_shade[4];     /* which shade each of those four takes, from the worm's own up */
+    unsigned char tunnel_mask;               /* the sprite that cuts tunnels */
+    unsigned char tunnel_texture;            /* the first of the sprites that fill them */
+    unsigned char tunnel_textures;           /* how many */
+    unsigned char blocks[3][4];              /* the sprites of the three rock blocks, 2 x 2 */
+    unsigned char sets[LIERO_SETS][LIERO_COLOURS]; /* sets of colours (1 for a member), see liero_level.c */
 };
 
 /* What the program is doing; one call of liero_step goes on with it by one frame. */
 enum liero_phase {
     LIERO_PHASE_START,      /* just started from DOS: the graphics mode is not set yet */
     LIERO_PHASE_MAKE_LEVEL, /* the random level behind the menu is being made; the screen stays blank */
+    LIERO_PHASE_MENU        /* the menu is on screen */
 };
 
 struct liero_game {
     enum liero_phase phase;
     unsigned long frame;  /* frames shown since step 1 */
     long long start_time; /* the PC's clock when DOS started */
+    struct liero_file exe, chr;
+    const unsigned char *ds; /* LIERO.EXE's data segment */
     struct liero_settings settings;
     struct liero_tables tables;
     struct liero_vga vga;
+
+    uint32_t seed; /* the Pascal random generator's state */
+    unsigned char level[LIERO_LEVEL_CELLS + LIERO_LEVEL_PAD];
+    unsigned char sprites[LIERO_SPRITES * 256];
+    unsigned char screen[LIERO_PIXELS];     /* the menu as the original draws it */
+    unsigned char palette[LIERO_PALETTE];   /* its palette when fully faded in */
+    unsigned long black_steps;              /* steps the screen stays black while the level is made */
 };
 
 /* liero_files.c: 0 when a file is not what the program expects. */
 int liero_read_settings(struct liero_settings *settings, const struct liero_file *file);
 int liero_read_tables(struct liero_tables *tables, const struct liero_file *exe);
+const unsigned char *liero_data_segment(const struct liero_file *exe); /* NULL when LIERO.EXE is not as expected */
 
 /* liero_vga.c */
 void liero_vga_set_mode_13h(struct liero_vga *vga, unsigned char pixels[LIERO_PIXELS]);
@@ -54,5 +107,11 @@ void liero_vga_set_colour(struct liero_vga *vga, unsigned entry, const unsigned 
 
 /* liero_colours.c */
 void liero_set_worm_colours(struct liero_game *game, int worm);
+
+/* liero_level.c: the random level, made from the clock as the original makes it; the steps it takes. */
+void liero_make_level(struct liero_game *game);
+
+/* liero_menu.c: the menu's screen and palette, from the level. */
+void liero_draw_menu(struct liero_game *game);
 
 #endif
