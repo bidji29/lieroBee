@@ -376,11 +376,14 @@ static unsigned long ceil_steps(double steps)
    level is done (then the worms are made and the menu begins): its palette is made black on the step after the last one
    of the first BLACK steps, which is w less BLACK_AFTER steps rounded up. The first picture (the viewports, with the
    palette still black) is shown on the step PICTURE_AFTER steps before that, rounded up, a step after the black palette's
-   at least. Both measured on the references: the black steps of twenty clocks (the hidden script's too, whose seals show
-   when its palette goes black and its picture comes) fit BLACK_AFTER within [4.573, 4.728) and PICTURE_AFTER within
-   [3.380, 3.439]. */
+   at least. So how long the black screen stays before the picture, one step or two, is told by where w falls within a
+   step. Both numbers are measured on the references, not worked out from LIERO.EXE: the twenty-six scripts with public
+   frames fit (held-1's seals agree too) BLACK_AFTER within [4.573, 4.718) and PICTURE_AFTER within [3.423, 3.439): below
+   by clock-game-11, whose picture comes a step after its black palette, above by clock-idle-4, whose picture comes two
+   steps after. That window is narrow (the level's work is told to within 0.006 of a step), so a clock whose level ends
+   in it may still be drawn a step off. */
 #define BLACK_AFTER 4.65
-#define PICTURE_AFTER 3.41
+#define PICTURE_AFTER 3.431
 
 /* The level routine ends with a Randomize of its own (LIERO.EXE 0x12d76), so what the game draws at random next
    (a worm's direction, then the shake of each worm's view, 0x75d6) depends on the clock when the level is done: the
