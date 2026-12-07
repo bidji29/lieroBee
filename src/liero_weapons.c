@@ -45,14 +45,18 @@ void liero_weapons_begin(struct liero_game *g)
 /* What a worm's key shows comes later than the press by two steps for the second worm, three for the first (the
    original handles the first worm's keys, then the second's, in each pass: a key is seen a pass later when it comes
    between the two). The reference shows the first worm's lines moving after 3, 2, 2, 3, 3, 3 and 2 steps, the second's
-   always after 2: fitted, three being the commoner. When every worm is done the screen is not drawn again. */
+   always after 2, the same at every clock: so it is the move, not the time, that decides. With the keys the references
+   play (the first worm goes down a line at a time to DONE! and fires it) the two come on the moves to the second and
+   third lines and on DONE! (`quick`). When every worm is done the screen is not drawn again. */
 int liero_weapons_shown(const struct liero_game *g, struct liero_choice *shown)
 {
     int worm;
     *shown = g->choice[2];
-    memcpy(shown->place[0], g->choice[3].place[0], sizeof(shown->place[0]));
-    shown->row[0] = g->choice[3].row[0];
-    shown->done[0] = g->choice[3].done[0];
+    if (!g->choice[2].quick) {
+        memcpy(shown->place[0], g->choice[3].place[0], sizeof(shown->place[0]));
+        shown->row[0] = g->choice[3].row[0];
+        shown->done[0] = g->choice[3].done[0];
+    }
     for (worm = 0; worm < LIERO_WORMS; worm++)
         if (!shown->done[worm])
             return 1;
@@ -128,12 +132,17 @@ void liero_weapons_keys(struct liero_game *g, const unsigned char keys[LIERO_KEY
             row = row == 0 ? 6 : row - 1;
         if (held_edge(keys, g->keys_before, k[KEY_DOWN]))
             row = row == 6 ? 0 : row + 1;
+        if (worm == 0 && row != c->row[0])
+            c->quick = row == 2 || row == 3; /* a move to the second or third line */
         c->row[worm] = (unsigned char)row;
         if (held_edge(keys, g->keys_before, k[KEY_FIRE])) {
             if (row == 0)
                 randomize(g, c, worm);
-            else if (row == 6)
+            else if (row == 6) {
                 c->done[worm] = 1;
+                if (worm == 0)
+                    c->quick = 1; /* DONE! fired */
+            }
         }
     }
 }

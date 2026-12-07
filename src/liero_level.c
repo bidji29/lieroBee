@@ -397,11 +397,12 @@ static void shake_views(struct liero_game *g, double work)
    colours, which it looks at twice. (Found by running it in an interpreter on six clocks: all six totals are that.)
    The palette goes black ZERO_AFTER steps before it is done, rounded up, counted from the end of the menu's fade-out, and the
    weapon screen's picture comes PICTURE_AFTER steps after, rounded up: measured on the references, six clocks (the hidden
-   script included) fit ZERO_AFTER within [0.7186, 0.7956) and PICTURE_AFTER within (0.4463, 0.7424]. */
+   script included) fit ZERO_AFTER within [0.7186, 0.7956); with the ninth clock (picture a step earlier than 0.594 gave)
+   PICTURE_AFTER is within (0.4463, 0.522]. */
 #define SHADE_PASS_BASE 5391765.0
 #define SHADE_PASS_DARK 31.0
 #define ZERO_AFTER 0.757
-#define PICTURE_AFTER_PASS 0.594
+#define PICTURE_AFTER_PASS 0.484
 
 static void weapons_timing(struct liero_game *g)
 {

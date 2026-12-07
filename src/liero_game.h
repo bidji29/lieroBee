@@ -113,6 +113,7 @@ struct liero_choice {
     unsigned char row[LIERO_WORMS];  /* 0 Randomize, 1..5 a weapon, 6 DONE! */
     unsigned char done[LIERO_WORMS]; /* DONE! was fired: the worm's list goes */
     unsigned char place[LIERO_WORMS][5]; /* the places in the weapon list (1..40) */
+    unsigned char quick;                 /* the first worm's last change shows two steps later, not three */
 };
 
 struct liero_game {
