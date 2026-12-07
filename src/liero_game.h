@@ -151,6 +151,7 @@ struct liero_game {
     unsigned char screen[LIERO_PIXELS];     /* the menu as the original draws it */
     unsigned char palette[LIERO_PALETTE];   /* its palette when fully faded in */
     unsigned long black_steps;              /* steps the screen stays black while the level is made */
+    unsigned black_written;                 /* colours already made black on the first frame after them (256: all) */
     unsigned long menu_lag;                 /* steps the menu's picture and fade come later than the black ones end */
     unsigned long weapons_zero;             /* the weapon screen's black palette comes this many steps after the menu's fade ends */
     unsigned long weapons_picture;          /* and its picture, this many */

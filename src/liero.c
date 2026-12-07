@@ -183,6 +183,10 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
             liero_draw_menu_items(game, pixels, game->menu_shown);
         }
         menu_palette(game, step, palette);
+        /* The first black frame may catch the palette half written: the colours not yet reached are the first screen's. */
+        if (game->frame == game->black_steps + 1 && game->black_written < LIERO_PALETTE / 3)
+            memcpy(palette + 3 * game->black_written, game->vga.dac + 3 * game->black_written,
+                   LIERO_PALETTE - 3 * (size_t)game->black_written);
     } else {
         memcpy(palette, game->vga.dac, LIERO_PALETTE);
     }

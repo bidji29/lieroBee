@@ -342,24 +342,32 @@ static void shade_edges(struct liero_game *g)
         }
 }
 
-/* How long the original takes to make the level, in instructions. They were counted by running the original's own
-   routines (LIERO.EXE 0x12940 and what it calls) on 90 clocks in an interpreter outside this program, and each kind of
-   event the routines go through above (the counts in g->events) was priced by a least-squares fit of the totals: the fit
-   is within 3,000 instructions of every total, and the prices are not the instruction counts of the code paths (the events
-   overlap), only their sum is meaningful. */
-static const double event_cost[LIERO_EV_COUNT] = {
-    17198.446, -49.223, -32.275, -76.485, -49.682, -34.767, 14.423, 0.000, 595.564, 20.274, 194.881, -27.721, -27.183,
-    -15.941, 1.421, -919.644, 31.607, 189.862, 0.000, -270.694, 158.672, 83.123, 0.000, 333.167, 103.166, 83.429,
-    1316.608, 11.863, -5.301, -71.576, -69.540, -59.189, -32.796, -14.498, 13.968, 0.000, 0.000, 4.345, 32.214, 14.342,
-    0.000, 0.000, -13.334, 0.000, 0.000, 31.597, 42.249, 32.737, 64.233, 84.177, 99.722};
+/* How long the original takes to make the level, in instructions (LIERO.EXE 0x12940 and what it calls). The routines
+   were run in an interpreter outside this program, counting how often each instruction runs, and each such count is a
+   whole sum of the events above (the counts in g->events): so the total is one too, each event with its price in
+   instructions (a price may be negative or take another event's share, since the events nest). Two loops the original
+   may skip altogether (the patches and the stones, when none is drawn) are added apart. The total is the interpreter's
+   own on 25 of the 28 clocks of the scripts (clock-idle-9's too) and on 29 of 32 others; elsewhere it is off by a few
+   hundred instructions at most, where the search for a rock-free place reads beside the level: what the original reads
+   there depends on where its memory lies. Interrupts of the timer are not counted. */
+static const int event_cost[LIERO_EV_COUNT] = {
+    17347, -50, -46, -42, -38, -34, 20,                             /* patches */
+    65, 573, 11, 8, -27, -25, -15,                                  /* sprites put on the level */
+    67, -121, 124, 39, 0, 0, 124, 39, 0,                            /* stones, rock blocks, single rocks */
+    193, 125, 73, 1260, 12, 7, -68, -66, -55, -29, -11, 8, 8,       /* tunnels */
+    0, 11, 32, 8, -6, -4, -2, 0, 0,                                 /* the search for rock-free places */
+    31, 39, 1, 32, 49, 57};                                         /* shading */
 
 static double level_work(const struct liero_game *g)
 {
-    double work = 15613222.045;
+    long work = 21216268;
+    unsigned long patches = g->events[LIERO_EV_A_STAMP], stones = g->events[LIERO_EV_STONE];
     int i;
     for (i = 0; i < LIERO_EV_COUNT; i++)
-        work += event_cost[i] * (double)g->events[i];
-    return work;
+        work += (long)event_cost[i] * (long)g->events[i];
+    work += patches ? 2 * (long)patches : 1;
+    work += stones ? (long)stones + 1 : 0;
+    return (double)work;
 }
 
 /* A number of steps rounded up, one at least. */
@@ -373,17 +381,23 @@ static unsigned long ceil_steps(double steps)
 }
 
 /* When the screen shows what, as the level takes `work` instructions (w steps). The screen stays as it was until the
-   level is done (then the worms are made and the menu begins): its palette is made black on the step after the last one
-   of the first BLACK steps, which is w less BLACK_AFTER steps rounded up. The first picture (the viewports, with the
-   palette still black) is shown on the step PICTURE_AFTER steps before that, rounded up, a step after the black palette's
-   at least. So how long the black screen stays before the picture, one step or two, is told by where w falls within a
-   step. Both numbers are measured on the references, not worked out from LIERO.EXE: the twenty-six scripts with public
-   frames fit (held-1's seals agree too) BLACK_AFTER within [4.573, 4.718) and PICTURE_AFTER within [3.423, 3.439): below
-   by clock-game-11, whose picture comes a step after its black palette, above by clock-idle-4, whose picture comes two
-   steps after. That window is narrow (the level's work is told to within 0.006 of a step), so a clock whose level ends
-   in it may still be drawn a step off. */
-#define BLACK_AFTER 4.65
-#define PICTURE_AFTER 3.431
+   level is done: then the worms are made and the menu begins by writing the palette black (LIERO.EXE 0xe741 calls the
+   fade 0x1147a with brightness 0), one colour after the other, colour 0 first. A pass of its loop is 67 instructions, of
+   which four write a port; the DOS machine of the references charges a port write 29 instructions more (40000 / 1365,
+   known from DOSBox 0.74 itself, not from this project's files), so a colour takes COLOUR_INSTRUCTIONS and all 256 take
+   0.082 of a step. The write begins w less BLACK_AFTER steps after step 1; the first frame it reaches is the one after
+   that many steps rounded up, and it shows black the colours written by then: nearly always all of them, now and then
+   the first ones only, the rest still those of the first screen (clock-idle-9's step 65: 213 colours).
+   The first picture (the viewports, the palette still black) is shown w less PICTURE_AFTER steps rounded up, a step
+   after the black palette's at least. So how long the black screen stays, one step or two, is told by where w falls
+   within a step. BLACK_AFTER and PICTURE_AFTER are measured on the references, not worked out from LIERO.EXE. The other
+   twenty-six scripts with public frames allow BLACK_AFTER within [4.658, 4.718); clock-idle-9's half-written frame, within
+   that, fixes it to one colour, [4.70521, 4.70553): no other clock has such a frame to check it by, so on another one
+   the number of colours may be off by a few. PICTURE_AFTER is within [3.419, 3.440): below by clock-game-11, above by
+   clock-idle-4. */
+#define BLACK_AFTER 4.70537
+#define COLOUR_INSTRUCTIONS (67.0 + 4.0 * 29.0)
+#define PICTURE_AFTER 3.429
 
 /* The level routine ends with a Randomize of its own (LIERO.EXE 0x12d76), so what the game draws at random next
    (a worm's direction, then the shake of each worm's view, 0x75d6) depends on the clock when the level is done: the
@@ -434,10 +448,12 @@ static void weapons_timing(struct liero_game *g)
 
 static void level_timing(struct liero_game *g)
 {
-    double work = level_work(g), steps = work / STEP_INSTRUCTIONS;
+    double work = level_work(g), steps = work / STEP_INSTRUCTIONS, written;
     unsigned long picture = ceil_steps(steps - PICTURE_AFTER);
     weapons_timing(g);
     g->black_steps = ceil_steps(steps - BLACK_AFTER);
+    written = ((double)g->black_steps - (steps - BLACK_AFTER)) * STEP_INSTRUCTIONS / COLOUR_INSTRUCTIONS + 1.0;
+    g->black_written = written < 256.0 ? (unsigned)written : 256u;
     /* the menu's picture and fade come this many steps after the black palette's first one */
     g->menu_lag = picture > g->black_steps + 1 ? picture - g->black_steps - 1 : 0;
     shake_views(g, work);
