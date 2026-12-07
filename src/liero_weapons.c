@@ -146,11 +146,13 @@ void liero_weapons_palette(const struct liero_game *g, unsigned long since, unsi
     unsigned long fade;
     int i;
     memset(palette, 0, LIERO_PALETTE);
-    if (since < 10) {
+    if (since < g->weapons_zero) {
         /* seen in the reference: entry 169 holds the colour of the weapon names (entry 48 of the palette) */
         memcpy(palette + 3 * LEFTOVER_COLOUR, g->palette + 3 * g->ds[LIERO_DS_TEXT_COLOURS], 3);
         return;
     }
+    /* what follows is told from the picture's step, which is BLACK_STEPS steps in when the screen is the first one's */
+    since = since + BLACK_STEPS - g->weapons_picture;
     if (since < BLACK_STEPS + 2)
         return;
     fade = since - (BLACK_STEPS + 2) + 1;

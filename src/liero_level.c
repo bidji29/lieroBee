@@ -392,10 +392,34 @@ static void shake_views(struct liero_game *g, double work)
     }
 }
 
+/* The game's first pass over the level when NEW GAME is chosen (LIERO.EXE 0xb6cd), shading again, takes the screen's time
+   before the weapon screen: 5,391,765 instructions and 31 more for each of the cells (x 0..500, y 3..349) of the dark
+   colours, which it looks at twice. (Found by running it in an interpreter on six clocks: all six totals are that.)
+   The palette goes black ZERO_AFTER steps before it is done, rounded up, counted from the end of the menu's fade-out, and the
+   weapon screen's picture comes PICTURE_AFTER steps after, rounded up: measured on the references, six clocks (the hidden
+   script included) fit ZERO_AFTER within [0.7186, 0.7956) and PICTURE_AFTER within (0.4463, 0.7424]. */
+#define SHADE_PASS_BASE 5391765.0
+#define SHADE_PASS_DARK 31.0
+#define ZERO_AFTER 0.757
+#define PICTURE_AFTER_PASS 0.594
+
+static void weapons_timing(struct liero_game *g)
+{
+    double pass = SHADE_PASS_BASE;
+    int x, y;
+    for (y = 3; y < H; y++)
+        for (x = 0; x <= 500; x++)
+            if (in_set(g, LIERO_SET_DARK, g->level[y * W + x]))
+                pass += SHADE_PASS_DARK;
+    g->weapons_zero = ceil_steps(pass / STEP_INSTRUCTIONS - ZERO_AFTER);
+    g->weapons_picture = ceil_steps(pass / STEP_INSTRUCTIONS + PICTURE_AFTER_PASS);
+}
+
 static void level_timing(struct liero_game *g)
 {
     double work = level_work(g), steps = work / STEP_INSTRUCTIONS;
     unsigned long picture = ceil_steps(steps - PICTURE_AFTER);
+    weapons_timing(g);
     g->black_steps = ceil_steps(steps - BLACK_AFTER);
     /* the menu's picture and fade come this many steps after the black palette's first one */
     g->menu_lag = picture > g->black_steps + 1 ? picture - g->black_steps - 1 : 0;

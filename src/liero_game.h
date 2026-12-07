@@ -132,6 +132,8 @@ struct liero_game {
     unsigned char palette[LIERO_PALETTE];   /* its palette when fully faded in */
     unsigned long black_steps;              /* steps the screen stays black while the level is made */
     unsigned long menu_lag;                 /* steps the menu's picture and fade come later than the black ones end */
+    unsigned long weapons_zero;             /* the weapon screen's black palette comes this many steps after the menu's fade ends */
+    unsigned long weapons_picture;          /* and its picture, this many */
     unsigned long events[LIERO_EV_COUNT];   /* what the level took to make, counted */
 
     struct liero_file names_file;            /* NAMES.DAT */
