@@ -213,6 +213,13 @@ static void cut_tunnel(struct liero_game *g, int x, int y, const unsigned char *
     }
 }
 
+/* The hole the game cuts for a worm (LIERO.EXE 0x4a62): the tunnel sprite at (x, y) with the tunnel texture `texture`. */
+void liero_cut_hole(struct liero_game *g, int x, int y, unsigned texture)
+{
+    const struct liero_tables *t = &g->tables;
+    cut_tunnel(g, x, y, g->sprites + t->tunnel_mask * 256, g->sprites + (t->tunnel_texture + texture % t->tunnel_textures) * 256);
+}
+
 /* LIERO.EXE 0x124a4: whether a square of the level, `size` cells wide from (x, y) and one more, holds no rock. */
 static int free_of_rock(struct liero_game *g, int x, int y, int size)
 {

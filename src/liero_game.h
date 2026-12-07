@@ -116,6 +116,15 @@ struct liero_choice {
     unsigned char quick;                 /* the first worm's last change shows two steps later, not three */
 };
 
+/* The game with no key once it has settled (liero_settle.c): where each worm is, which way it faces, its viewport. */
+struct liero_settled {
+    int ready;
+    int x[LIERO_WORMS], y[LIERO_WORMS]; /* the worm's place on the level */
+    int left[LIERO_WORMS];              /* it faces left */
+    int shown[LIERO_WORMS];             /* the frame its hole and it show on: one after the viewport got to it */
+    unsigned char base[LIERO_LEVEL_CELLS]; /* the level before the holes */
+};
+
 struct liero_game {
     enum liero_phase phase;
     unsigned long frame;  /* frames shown since step 1 */
@@ -150,6 +159,7 @@ struct liero_game {
     unsigned long game_frame;                 /* the first step of the game */
     int loading_drawn;                        /* the length of the loading bar on the screen */
     int view[LIERO_WORMS][2];                 /* where each worm's viewport starts on the level: x, y */
+    struct liero_settled settled;
 };
 
 /* liero_files.c: 0 when a file is not what the program expects. */
@@ -181,6 +191,11 @@ void liero_draw_loading(struct liero_game *game, unsigned char pixels[LIERO_PIXE
 /* liero_play.c: the game's steps (gs counts from its first screen). */
 int liero_loading_length(unsigned long gs);
 void liero_game_palette(const struct liero_game *game, unsigned long gs, unsigned char palette[LIERO_PALETTE]);
+/* liero_level.c: a worm's hole, cut like a tunnel at (x, y) with one of the tunnel textures. */
+void liero_cut_hole(struct liero_game *game, int x, int y, unsigned texture);
+/* liero_settle.c: the worms put, the holes cut (at the game's start), and the screen once settled. */
+void liero_settle(struct liero_game *game);
+void liero_draw_settled(struct liero_game *game, unsigned char pixels[LIERO_PIXELS], unsigned long frame);
 /* liero_weapons.c: the weapon screen's steps. */
 void liero_weapons_begin(struct liero_game *game);
 void liero_weapons_keys(struct liero_game *game, const unsigned char keys[LIERO_KEYS]);

@@ -23,6 +23,7 @@
 #define MENU_LEAVES 34
 /* ... and fades out from the second step after Enter. */
 #define MENU_FADES 2
+#define SETTLES_AT 149 /* the game's step on which the worms are put (the counter of 150 runs out): the settled screen from there */
 
 struct liero_game *liero_new(const struct liero_data *data)
 {
@@ -135,7 +136,10 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
         if (gs == 0) {
             liero_draw_game(game, pixels);
             game->loading_drawn = 0;
+            liero_settle(game);
         }
+        if (gs >= SETTLES_AT)
+            liero_draw_settled(game, pixels, gs - SETTLES_AT + 1);
         if (length != game->loading_drawn) {
             liero_draw_loading(game, pixels, length);
             game->loading_drawn = length;
