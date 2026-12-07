@@ -14,6 +14,14 @@
 #define PLACE_FRAMES 150 /* frames before the worms are put (the counter at +0x4c starts at 150) */
 #define BONUS_ODDS 1700
 #define SLOTS 8
+#define WORM_GRAVITY 1500 /* added to a falling worm's speed each frame, in 65536ths of a cell */
+#define FALL_FRAMES 200   /* by then a worm in its hole has long landed */
+#define ABOVE_GROUND 12      /* a dirt colour, for the vectors' bytes that read as dirt (see memory) */
+#define IMAGE_SEGMENT 0x1a1  /* where DOS loads LIERO.EXE's image: chosen, not derived (see memory) */
+#define BONUS_GRAVITY 1500   /* added to a bonus's speed each frame it is over open air, in 65536ths of a cell */
+#define BONUS_FRAMES 600     /* by then a bonus lies still */
+#define BOX_PICTURE 33074    /* where LIERO.CHR holds the weapon box's 7 x 7 picture */
+#define ROW_MINUS_3 64124    /* the level's cell whose four bytes are row -3's far pointer */
 
 static unsigned rnd(struct liero_game *g, unsigned n)
 {
@@ -21,10 +29,59 @@ static unsigned rnd(struct liero_game *g, unsigned n)
     return (unsigned)(((uint64_t)g->seed * n) >> 32);
 }
 
-/* A cell as the original reads it (rows one after the other; outside the level, 0). */
+static unsigned word_at(const unsigned char *p)
+{
+    return (unsigned)(p[0] | p[1] << 8);
+}
+
+/* A byte of the machine's memory below the heap, where the rows above the level land. Only part of this is known:
+   - the first kilobyte, the table of vectors: that its first two bytes of every four read as dirt is read off the
+     references' shadows (three clocks). The 0 and 0xf0 given for the other two are an assumption (a vector into the
+     BIOS's segment F000), which no reference tells apart from 0;
+   - then LIERO.EXE as DOS loaded it, its segment words moved there. IMAGE_SEGMENT is NOT derived: it rests on one
+     clock (clock-game-9, 21 cells, one of them shaded), which 26 of the 4244 segments tried fit; 0x1a1 is the one of
+     them nearest where DOSBox usually loads a program;
+   - anything else reads as 0, which is not known either. */
+static int memory(const struct liero_game *g, long address)
+{
+    const unsigned char *exe = g->exe.data;
+    long header, at, i, relocations, table;
+    int byte;
+    if (address < 0x400)
+        return (address & 3) < 2 ? ABOVE_GROUND : (address & 3) == 3 ? 0xf0 : 0;
+    header = (long)word_at(exe + 8) * 16;
+    at = address - IMAGE_SEGMENT * 16L;
+    if (at < 0 || header + at >= (long)g->exe.size)
+        return 0;
+    byte = exe[header + at];
+    relocations = word_at(exe + 6);
+    table = word_at(exe + 0x18);
+    for (i = 0; i < relocations && table + 4 * i + 4 <= (long)g->exe.size; i++) {
+        long r = (long)word_at(exe + table + 4 * i + 2) * 16 + word_at(exe + table + 4 * i);
+        if ((at == r || at == r + 1) && header + r + 1 < (long)g->exe.size) {
+            unsigned moved = word_at(exe + header + r) + IMAGE_SEGMENT;
+            byte = at == r ? moved & 255 : (moved >> 8) & 255;
+        }
+    }
+    return byte;
+}
+
+/* A cell as the original reads it: rows one after the other, and outside the level 0, but for the three rows above its
+   top. Liero finds a row through a table of far pointers (allocated just before the rows: LIERO.EXE 0x10190), and
+   neither its shading (0x4ab1) nor its test of a bonus's place (0x20d1) checks the row, so above row 0 the words before
+   the table are taken for pointers. What follows is inferred, from rows -2 and -1 reading alike at every clock: the
+   table starts 8 bytes into its paragraph, so those two rows take the end of the block allocated before it, zeros, and
+   read memory from address 0; row -3 then wraps round the segment, 65,524 bytes past the table's start, which is a
+   cell of the level itself (row 127, column 116), and reads wherever those four cells point. */
 static int cell(const struct liero_game *g, long x, long y)
 {
     long i = y * W + x;
+    if (y == -1 || y == -2)
+        return memory(g, x & 0xffff);
+    if (y == -3) {
+        const unsigned char *p = g->level + ROW_MINUS_3;
+        return memory(g, (word_at(p + 2) * 16L + ((word_at(p) + x) & 0xffff)) & 0xfffffL);
+    }
     return i < 0 || i >= LIERO_LEVEL_CELLS ? 0 : g->level[i];
 }
 
@@ -51,8 +108,9 @@ static int place_ok(const struct liero_game *g, int x, int y, int ox, int oy, in
 
 /* 0x2237: a bonus is made. Its draws: the kind, its time, for the first kind the weapon (again while that one is not
    allowed), and a place (0x20d1: the 5 x 5 cells round it hold neither dirt nor rock) until one is found. */
-static void make_bonus(struct liero_game *g, unsigned char used[SLOTS])
+static void make_bonus(struct liero_game *g, unsigned char used[SLOTS], int at)
 {
+    struct liero_settled *s = &g->settled;
     int slot = 1, type, x, y, i, j, bad;
     while (slot <= (int)g->settings.max_bonuses && slot < SLOTS && used[slot])
         slot++;
@@ -77,6 +135,13 @@ static void make_bonus(struct liero_game *g, unsigned char used[SLOTS])
                 }
     } while (bad);
     used[slot] = 1;
+    if (s->bonuses < LIERO_BONUSES) {
+        struct liero_bonus *b = &s->bonus[s->bonuses++];
+        b->x = x;
+        b->y = y;
+        b->kind = type;
+        b->at = at;
+    }
 }
 
 /* 0x4ab1: after a hole the cells round it are shaded again: a dark cell whose neighbour three up and to the right is
@@ -119,7 +184,7 @@ void liero_settle(struct liero_game *g)
         s->left[worm] = rnd(g, 100) >= 50;
     for (frame = 1; frame <= PLACE_FRAMES; frame++)
         if (rnd(g, BONUS_ODDS) == 0)
-            make_bonus(g, used);
+            make_bonus(g, used, frame - 1);
     for (worm = 0; worm < LIERO_WORMS; worm++) {
         int x, y, tries = 0;
         do {
@@ -136,7 +201,7 @@ void liero_settle(struct liero_game *g)
     memset(arrived, 0, sizeof(arrived));
     for (frame = 1; frame < 1000 && !(arrived[0] && arrived[1]); frame++) {
         if (rnd(g, BONUS_ODDS) == 0)
-            make_bonus(g, used);
+            make_bonus(g, used, LIERO_SETTLES_AT + frame);
         for (worm = 0; worm < LIERO_WORMS; worm++) {
             int tx = clamp(s->x[worm] - 80, 346), ty = clamp(s->y[worm] - 80, 192), k;
             if (arrived[worm])
@@ -163,11 +228,92 @@ static void put(unsigned char *pixels, int worm, int x, int y, unsigned char col
         pixels[y * LIERO_WIDTH + 160 * worm + x] = colour;
 }
 
-/* How far a worm has fallen `t` frames after its hole shows: it stands still for 9 frames, and then drops the four cells
-   to the hole's floor, the cells coming 9, 13, 16 and 23 frames in (the same for every worm in the references). */
-static int fallen(int t)
+/* How far a worm has fallen `t` frames after its hole shows. Each frame the three cells under where it would be next
+   (one left, middle and right, four below) are looked at: if one is ground, the worm stops dead; if none, it gains the
+   worms' gravity, and it moves on by its speed. So on a flat floor four cells down it drops them 9, 13, 16 and 23
+   frames in, and over a slope it stops where the first of the three cells meets ground. (The rule is the one that fits
+   the references' frames, a flat floor and clock-game-11's slope; it is not read from LIERO.EXE.) */
+static int fallen(const struct liero_game *g, int worm, int t)
 {
-    return t < 9 ? 0 : t < 13 ? 1 : t < 16 ? 2 : t < 23 ? 3 : 4;
+    const struct liero_settled *s = &g->settled;
+    long at = 0, speed = 0;
+    int i;
+    for (i = 0; i < t && i < FALL_FRAMES; i++) {
+        long next = s->y[worm] + (at + speed) / 65536 + 4;
+        int dx, ground = 0;
+        for (dx = -1; dx <= 1; dx++)
+            ground |= !in_set(g, LIERO_SET_SOLID, cell(g, s->x[worm] + dx, next));
+        speed = ground ? 0 : speed + WORM_GRAVITY;
+        at += speed;
+    }
+    return (int)(at / 65536);
+}
+
+/* Where a bonus is `t` frames after it shows: it moves by its speed; over open air it gains the bonuses' gravity; and if
+   the cell under where it would be next is ground, its speed turns back, two fifths of it. (Fitted to the frames of one
+   bonus, clock-game-6's; not read from LIERO.EXE.) */
+static int bonus_row(const struct liero_game *g, const struct liero_bonus *b, int t)
+{
+    long at = (long)b->y * 65536, speed = 0;
+    int i;
+    for (i = 0; i < t && i < BONUS_FRAMES; i++) {
+        at += speed;
+        if (in_set(g, LIERO_SET_SOLID, cell(g, b->x, at / 65536 + 1)))
+            speed += BONUS_GRAVITY;
+        if (!in_set(g, LIERO_SET_SOLID, cell(g, b->x, (at + speed) / 65536 + 1)))
+            speed = -(speed * 2) / 5;
+    }
+    return (int)(at / 65536);
+}
+
+/* A weapon's box in a viewport that starts at (vx, vy): its shadow (two left and three down), then it, one of LIERO.CHR's
+   small pictures, 7 x 7, a column after the other. The flash it appears with, and the health's picture, are not drawn. */
+static void draw_bonus(const struct liero_game *g, unsigned char *pixels, int view, const struct liero_bonus *b, int row,
+                       int vx, int vy)
+{
+    int left = b->x - 3 - vx, top = row - 3 - vy, x, y;
+    const unsigned char *picture;
+    if (b->kind != 1 || g->chr.size < BOX_PICTURE + 49)
+        return;
+    picture = g->chr.data + BOX_PICTURE;
+    if (g->settings.shadows)
+        for (y = 0; y < 7; y++)
+            for (x = 0; x < 7; x++) {
+                int tx = left + x - 2, ty = top + y + 3;
+                if (picture[x * 7 + y] && tx >= 0 && tx < 158 && ty >= 0 && ty < 158) {
+                    unsigned char *p = &pixels[ty * LIERO_WIDTH + 160 * view + tx];
+                    if (*p >= 0xa0 && *p <= 0xa3)
+                        *p = (unsigned char)(*p + 4);
+                }
+            }
+    for (y = 0; y < 7; y++)
+        for (x = 0; x < 7; x++)
+            if (picture[x * 7 + y])
+                put(pixels, view, left + x, top + y, picture[x * 7 + y]);
+}
+
+/* While the bars load the viewports stand where the game's first screen put them: the cells round each bonus are drawn
+   again from the level, and the bonus over them. */
+void liero_draw_early_bonuses(const struct liero_game *g, unsigned char pixels[LIERO_PIXELS], unsigned long gs)
+{
+    const struct liero_settled *s = &g->settled;
+    int view, i, x, y;
+    if (!s->ready)
+        return;
+    for (i = 0; i < s->bonuses; i++) {
+        const struct liero_bonus *b = &s->bonus[i];
+        int t = (int)gs - b->at, row;
+        if (t < 0)
+            continue;
+        row = bonus_row(g, b, t);
+        for (view = 0; view < LIERO_WORMS; view++) { /* both start at the level's corner, not shaken */
+            for (y = b->y - 5; y < 158; y++) /* the whole strip under it, wherever it has been */
+                for (x = b->x - 6; x <= b->x + 4; x++)
+                    if (x >= 0 && x < W && y >= 0)
+                        put(pixels, view, x, y, s->base[(long)y * W + x]);
+            draw_bonus(g, pixels, view, b, row, 0, 0);
+        }
+    }
 }
 
 /* A cell of the level as it is at `frame`: a worm's hole is in it from the frame the hole shows. */
@@ -230,7 +376,7 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
         for (ff = 1; ff <= f; ff++) {
             int tx, ty, k;
             if (ff >= s->shown[worm])
-                wy[worm] = s->y[worm] + fallen(ff - s->shown[worm]);
+                wy[worm] = s->y[worm] + fallen(g, worm, ff - s->shown[worm]);
             tx = clamp(s->x[worm] - 80, 346);
             ty = clamp(wy[worm] - 80, 192);
             for (k = 0; k < 4; k++) {
@@ -243,6 +389,11 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
         for (y = 0; y < 158; y++)
             for (x = 0; x < 158; x++)
                 pixels[y * LIERO_WIDTH + 160 * view + x] = (unsigned char)level_at(g, f, vx[view] + x, vy[view] + y);
+        for (i = 0; i < s->bonuses; i++) {
+            int t = LIERO_SETTLES_AT - 1 + f - s->bonus[i].at;
+            if (t >= 0)
+                draw_bonus(g, pixels, view, &s->bonus[i], bonus_row(g, &s->bonus[i], t), vx[view], vy[view]);
+        }
         for (worm = 0; worm < LIERO_WORMS; worm++)
             if (f >= s->shown[worm])
                 draw_worm(g, pixels, view, worm, vx[view], vy[view], wy[worm]);
@@ -252,7 +403,7 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
             pixels[(162 + j) * LIERO_WIDTH + 134 + i] = (unsigned char)level_at(g, f, 5 + 10 * i, 5 + 10 * j);
     for (worm = 0; worm < LIERO_WORMS; worm++) /* and a dot for each worm once it shows, in its first colour */
         if (f >= s->shown[worm]) {
-            int wy = s->y[worm] + fallen(f - s->shown[worm]);
+            int wy = s->y[worm] + fallen(g, worm, f - s->shown[worm]);
             pixels[(162 + wy / 10) * LIERO_WIDTH + 134 + s->x[worm] / 10] = (unsigned char)(worm ? 0x85 : 0x81);
         }
 }

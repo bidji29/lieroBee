@@ -48,13 +48,15 @@ static uint32_t clock_seed(long long start_time, unsigned ticks)
    the viewports (the level's end is a Randomize too: see shake_views): the twenty-four public clocks (menu-idle and
    menu-keys too) allow 0.316 to 0.395 of a tick (the end of the level of clock-game-10 falls 0.016 of a tick short of a
    tick's end with 0.30, and menu-keys' 0.095 short of the next beyond 0.395), and the black screen's time (BLACK_AFTER)
-   puts the start no later than the black palette's write, 0.372: 0.344 is the middle of what they allow. */
+   puts the start no later than the black palette's write, 0.372. The worms' places of clock-game-4 narrow it from below:
+   its level ends 0.019 of a tick short of the 76th tick's end with 0.344, and the original drew its random places from
+   the 76th: 0.363 to 0.372, and 0.368 is the middle. */
 #define INSTRUCTIONS_A_MS 40000.0
 #define STEP_INSTRUCTIONS 570720.0
 #define STEP_MS (STEP_INSTRUCTIONS / INSTRUCTIONS_A_MS)
 #define TICK_MS (65536000.0 / 1193182.0)
 #define TICKS_AT_LOAD 0
-#define LEVEL_PHASE 0.344
+#define LEVEL_PHASE 0.368
 #define LEVEL_BEGINS_MS ((60.0 + LEVEL_PHASE) * TICK_MS)
 #define TICKS_AT_LEVEL ((unsigned)(LEVEL_BEGINS_MS / TICK_MS))
 
