@@ -1,0 +1,177 @@
+/* A worm under its player's keys, a frame at a time, as LIERO.EXE's worm routine (file offset 0x285c) does it and in its
+   order, as far as walking goes: the cells round the place it is moving to are counted, a wall of one cell is stepped up
+   or down, the aim turns, then friction, walls, gravity and the move, and last the keys left and right. So what a key
+   does to the speed moves the worm on the next frame.
+   Not done here: jumping, the rope, changing weapon, firing, digging, a bonus picked up, damage. */
+
+#include "liero_game.h"
+
+#define DS_COUNTS 0x1ae  /* for each side (up, right, down, left): how many cells are looked at, less one, */
+#define DS_CELLS 0x1b2   /* and where they are, seven pairs of signed bytes (x, y) a side */
+#define DS_AIM 0x159e    /* for each of the 128 angles, the way it points: two 32-bit numbers, 65536ths of a cell */
+#define UP 0
+#define RIGHT 1
+#define DOWN 2
+#define LEFT 3
+#define KEY_UP 0
+#define KEY_DOWN 1
+#define KEY_LEFT 2
+#define KEY_RIGHT 3
+#define KEY_CHANGE 5
+#define CELL 65536L
+#define WALK 3000      /* added to the speed each frame a direction is held (0x3f93), */
+#define WALK_LEFT_TOP (-29184)
+#define WALK_RIGHT_TOP 29184 /* while the speed is short of this (0x3f7c, 0x4000) */
+#define GRAVITY 1500   /* added to the speed down each frame nothing is under the worm (0x3bda) */
+#define BOUNCE 0xd000L /* a speed over this turns back off a wall, a third of it; under, it stops (0x39f9) */
+#define AIM_STEP 4000
+#define AIM_TOP 70000L
+
+/* The cell a 16.16 coordinate is in (the original takes the high word: it rounds down). */
+static long whole(long v)
+{
+    return v >= 0 ? v / CELL : -((-v + CELL - 1) / CELL);
+}
+
+static int held(const unsigned char keys[LIERO_KEYS], int liero_key)
+{
+    int k = liero_key >= 88 ? liero_key + 40 : liero_key;
+    return k >= 0 && k < LIERO_KEYS * 8 && (keys[k >> 3] >> (k & 7) & 1);
+}
+
+/* How many of a side's cells round (x, y) a worm cannot pass through. */
+static int blocked(const struct liero_game *g, long x, long y, int side)
+{
+    int i, n = 0, last = g->ds[DS_COUNTS + side];
+    for (i = 0; i <= last && i < 7; i++) {
+        const unsigned char *p = g->ds + DS_CELLS + 14 * side + 2 * i;
+        int c = liero_cell(g, x + (signed char)p[0], y + (signed char)p[1]);
+        n += !g->tables.sets[LIERO_SET_SOLID][c & 255];
+    }
+    return n;
+}
+
+static long aim_part(const struct liero_game *g, int angle, int part)
+{
+    const unsigned char *p = g->ds + DS_AIM + 8 * (angle & 127) + 4 * part;
+    return (long)(int32_t)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24);
+}
+
+/* Where the aim's ring is drawn from (0x93d7..0x9481): 16 cells out along the angle from one left and two up. */
+void liero_aim_at(const struct liero_game *g, const struct liero_worm *w, long *x, long *y)
+{
+    int angle = (int)(w->aim / CELL);
+    *x = whole((whole(w->x) - 1) * CELL + aim_part(g, angle, 0) * 16);
+    *y = whole((whole(w->y) - 2) * CELL + aim_part(g, angle, 1) * 16);
+}
+
+/* The aim goes to `angle`, the part under a degree kept (the original writes the high word alone). */
+static void set_angle(struct liero_worm *w, long angle)
+{
+    w->aim = angle * CELL + w->aim % CELL;
+}
+
+/* A worm that turns round keeps how high it aims: the angle is mirrored about straight up, 64. */
+static void face(struct liero_worm *w, int right)
+{
+    long angle = w->aim / CELL;
+    if (w->right != right) {
+        w->aim_speed = 0;
+        if (right ? angle < 64 : angle > 64)
+            set_angle(w, 128 - angle);
+        w->right = right;
+    }
+    w->walking = 1;
+}
+
+static void turn_aim(struct liero_worm *w, int up, int down)
+{
+    long angle;
+    if (w->aim_speed) {
+        w->aim += w->aim_speed;
+        if (!up && !down)
+            w->aim_speed = w->aim_speed * 83 / 100;
+        angle = w->aim / CELL;
+        if (angle < (w->right ? 64 : 12) || angle > (w->right ? 116 : 64)) {
+            w->aim_speed = 0;
+            set_angle(w, angle < (w->right ? 64 : 12) ? (w->right ? 64 : 12) : (w->right ? 116 : 64));
+        }
+    }
+    /* up raises the aim: towards 64 from either side */
+    if (up && (w->right ? w->aim_speed > -AIM_TOP : w->aim_speed < AIM_TOP))
+        w->aim_speed += w->right ? -AIM_STEP : AIM_STEP;
+    if (down && (w->right ? w->aim_speed < AIM_TOP : w->aim_speed > -AIM_TOP))
+        w->aim_speed += w->right ? AIM_STEP : -AIM_STEP;
+}
+
+/* A speed along one axis against a wall on the side it goes to: `after` on the side of growing coordinates, `before` on
+   the other. */
+static long wall(long speed, int after, int before)
+{
+    if (speed > 0 && after)
+        speed = speed > BOUNCE ? -speed / 3 : 0;
+    if (speed < 0 && before)
+        speed = speed < -BOUNCE ? -speed / 3 : 0;
+    return speed;
+}
+
+void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_KEYS])
+{
+    struct liero_worm *w = &g->settled.worm[worm];
+    const unsigned char *k = g->settings.keys[worm];
+    long nx = whole(w->x + w->vx), ny = whole(w->y + w->vy);
+    int count[4] = {0, 0, 0, 0}, side, step, left, right;
+
+    /* The edges of the level count as walls. The original adds them inside the loop over the sides, so a side's own
+       count starts afresh after the sides before it added to it. */
+    for (side = 0; side < 4; side++) {
+        count[side] = blocked(g, nx, ny, side);
+        count[LEFT] += nx < 4 ? 5 : 0;
+        count[UP] += ny < 5 ? 5 : 0;
+        count[RIGHT] += nx > 499 ? 5 : 0;
+        count[DOWN] += ny > 344 ? 5 : 0;
+    }
+    /* On the ground against a wall with room over its head, the worm goes a cell up; the other way round, down. */
+    for (step = -1; step <= 1; step += 2) {
+        int from = step < 0 ? UP : DOWN, against = step < 0 ? DOWN : UP;
+        if (count[from] < 2 && count[against] > 0 && (count[RIGHT] > 0 || count[LEFT] > 0)) {
+            w->y += step * CELL;
+            nx = whole(w->x + w->vx);
+            ny = whole(w->y + w->vy);
+            count[RIGHT] = blocked(g, nx, ny, RIGHT);
+            count[LEFT] = blocked(g, nx, ny, LEFT);
+        }
+    }
+
+    turn_aim(w, held(keys, k[KEY_UP]), held(keys, k[KEY_DOWN]));
+
+    if (count[DOWN] > 0)
+        w->vx = w->vx * 89 / 100;
+    w->vx = wall(w->vx, count[RIGHT] > 0, count[LEFT] > 0);
+    w->vy = wall(w->vy, count[DOWN] > 0, count[UP] > 0);
+    if (count[DOWN] == 0)
+        w->vy += GRAVITY;
+    if (count[w->vx > 0 ? RIGHT : LEFT] < 2)
+        w->x += w->vx;
+    if (count[w->vy > 0 ? DOWN : UP] < 2)
+        w->y += w->vy;
+
+    if (held(keys, k[KEY_CHANGE])) {
+        w->walking = 0;
+        return;
+    }
+    left = held(keys, k[KEY_LEFT]);
+    right = held(keys, k[KEY_RIGHT]);
+    if (left && !right) {
+        if (w->vx > WALK_LEFT_TOP)
+            w->vx -= WALK;
+        face(w, 0);
+    }
+    if (right && !left) {
+        if (w->vx < WALK_RIGHT_TOP)
+            w->vx += WALK;
+        face(w, 1);
+    }
+    if (!left && !right)
+        w->walking = 0;
+}

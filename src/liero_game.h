@@ -116,9 +116,19 @@ struct liero_choice {
     unsigned char quick;                 /* the first worm's last change shows two steps later, not three */
 };
 
-/* The game with no key once it has settled (liero_settle.c): where each worm is, which way it faces, its viewport. */
+/* The game once it has settled (liero_settle.c): where each worm is put, then how it moves (liero_walk.c). */
 #define LIERO_SETTLES_AT 149 /* the game's step on which the worms are put (the counter of 150 runs out) */
 #define LIERO_BONUSES 8
+#define LIERO_SLOTS 8
+#define LIERO_KEY_LAG 2 /* a step shows what the keys of this many steps before it did (measured on the references) */
+
+/* A worm as it moves: its place and speed in 65536ths of a cell, its aim in 65536ths of a 128th of a turn. */
+struct liero_worm {
+    long x, y, vx, vy;
+    long aim, aim_speed;
+    int right;   /* it faces right */
+    int walking; /* a direction is held */
+};
 
 /* A bonus: where it was made, its kind (1 a weapon's box, 2 health), and the game's step it first shows on. */
 struct liero_bonus {
@@ -129,8 +139,10 @@ struct liero_settled {
     int ready;
     int bonuses;
     struct liero_bonus bonus[LIERO_BONUSES];
-    int x[LIERO_WORMS], y[LIERO_WORMS]; /* the worm's place on the level */
-    int left[LIERO_WORMS];              /* it faces left */
+    int x[LIERO_WORMS], y[LIERO_WORMS]; /* where the worm is put, and its hole cut */
+    struct liero_worm worm[LIERO_WORMS];
+    unsigned char used[LIERO_SLOTS];    /* the bonuses' places in the original's list */
+    int drawn_to;                       /* the frames the bonus chance has been drawn for */
     int shown[LIERO_WORMS];             /* the frame its hole and it show on: one after the viewport got to it */
     unsigned char base[LIERO_LEVEL_CELLS]; /* the level before the holes */
 };
@@ -171,7 +183,15 @@ struct liero_game {
     int loading_drawn;                        /* the length of the loading bar on the screen */
     int view[LIERO_WORMS][2];                 /* where each worm's viewport starts on the level: x, y */
     struct liero_settled settled;
+    unsigned char keys_past[LIERO_KEY_LAG][LIERO_KEYS]; /* the keys of the last steps of the game, in turn */
 };
+
+/* liero_settle.c: a cell of the level as the original reads it, the rows above its top included. */
+int liero_cell(const struct liero_game *game, long x, long y);
+
+/* liero_walk.c: a frame of a worm under its player's keys, and where its aim's ring is drawn from. */
+void liero_walk(struct liero_game *game, int worm, const unsigned char keys[LIERO_KEYS]);
+void liero_aim_at(const struct liero_game *game, const struct liero_worm *worm, long *x, long *y);
 
 /* liero_files.c: 0 when a file is not what the program expects. */
 int liero_read_settings(struct liero_settings *settings, const struct liero_file *file);
@@ -204,8 +224,9 @@ int liero_loading_length(unsigned long gs);
 void liero_game_palette(const struct liero_game *game, unsigned long gs, unsigned char palette[LIERO_PALETTE]);
 /* liero_level.c: a worm's hole, cut like a tunnel at (x, y) with one of the tunnel textures. */
 void liero_cut_hole(struct liero_game *game, int x, int y, unsigned texture);
-/* liero_settle.c: the worms put, the holes cut (at the game's start), and the screen once settled. */
+/* liero_settle.c: the worms put, the holes cut (at the game's start), a frame once settled, and its screen. */
 void liero_settle(struct liero_game *game);
+void liero_settled_frame(struct liero_game *game, unsigned long frame, const unsigned char keys[LIERO_KEYS]);
 void liero_draw_settled(struct liero_game *game, unsigned char pixels[LIERO_PIXELS], unsigned long frame);
 /* The bonuses made while the bars load, over the game's first screen, at its step gs. */
 void liero_draw_early_bonuses(const struct liero_game *game, unsigned char pixels[LIERO_PIXELS], unsigned long gs);
