@@ -1,8 +1,12 @@
-/* The weapon selection screen's steps (LIERO.EXE 0xaa0a). Each worm moves a line up or down its list with its up and
-   down keys, changes the weapon of a line with its left and right keys and fires on DONE! when it is ready (on
-   Randomize, it draws five weapons at random). The original reads a key once, as the key goes down: a key held is one
-   move. What a key does shows two or three steps later, the screen being drawn a loop behind the keys' reading (see
-   liero_weapons_shown). */
+/* The weapon selection screen's steps (LIERO.EXE 0xaa0a). One pass of the original's loop is one frame: for each worm
+   not done, its list is drawn and its keys read (left, right, up, down, fire, in that order); then the retrace is waited
+   for and the picture copied to the screen. So the screen shows what the pass before it did.
+
+   A key is taken out of the original's table of keys as it is read, so a held key is one move, but for fire anywhere
+   but on DONE!: it is left there (0xb2e5..0xb4a7), and Randomize draws five weapons again on every pass while the key is
+   down. The random numbers are the game's own.
+
+   Which step's keys a pass reads depends on how long it has been drawing (see KEY_AT). */
 
 #include <string.h>
 
@@ -15,6 +19,21 @@
 #define KEY_LEFT 2
 #define KEY_RIGHT 3
 #define KEY_FIRE 4
+
+/* Time in the DOS machine of the references, in instructions (40000 a millisecond), from the retrace a pass waits for.
+   KEY_AT: a key given at the next frame's start is in the table: the retrace begins 37 lines of 800 dots (25.175 MHz)
+   before that frame (VGA mode 13h; the capture gives keys at a frame's start, tools/capture/), and the keyboard
+   controller hands a byte over BYTE_WAIT (0.3 ms) later (DOSBox's keyboard.cpp). A key of the extended block (the
+   arrows, right Ctrl...) is two bytes, so it is there another BYTE_WAIT later. LISTS_AT: the first list's drawing
+   begins, the seven swinging colours turned (0x119a9, port waits included) and two copies of 20000 bytes done. A key
+   read before it is there is as it was the step before.
+   All counted by hand, none tuned to the references. It is tight: some passes of the public scripts come within about a
+   hundred instructions of KEY_AT, and what the machine's other interrupts take is not counted. */
+#define KEY_AT 59030L
+#define BYTE_WAIT 12000L
+#define LISTS_AT 12350L
+#define SEEN_LATE 26L   /* the retrace is seen half a turn of the wait late on average (21), the first key tested (5) */
+#define COLOUR_CODE 12L /* "Randomize" is drawn from a text that begins with a code for its colour */
 
 /* The black screen, then the fade-in, that the lists come with. In steps from the first black one, which comes this many
    steps after NEW GAME was chosen (the menu fades out before): measured on the reference. */
@@ -31,118 +50,160 @@ static unsigned rnd(struct liero_game *g, unsigned n)
     return (unsigned)(((uint64_t)g->seed * n) >> 32);
 }
 
-void liero_weapons_begin(struct liero_game *g)
-{
-    int worm;
-    memset(g->choice, 0, sizeof(g->choice));
-    for (worm = 0; worm < LIERO_WORMS; worm++)
-        memcpy(g->choice[0].place[worm], g->settings.weapons[worm], 5);
-    g->choice[1] = g->choice[0];
-    g->choice[2] = g->choice[0];
-    g->choice[3] = g->choice[0];
-}
-
-/* What a worm's key shows comes later than the press by two steps for the second worm, three for the first (the
-   original handles the first worm's keys, then the second's, in each pass: a key is seen a pass later when it comes
-   between the two). The reference shows the first worm's lines moving after 3, 2, 2, 3, 3, 3 and 2 steps, the second's
-   always after 2, the same at every clock: so it is the move, not the time, that decides. With the keys the references
-   play (the first worm goes down a line at a time to DONE! and fires it) the two come on the moves to the second and
-   third lines and on DONE! (`quick`). When every worm is done the screen is not drawn again. */
-int liero_weapons_shown(const struct liero_game *g, struct liero_choice *shown)
-{
-    int worm;
-    *shown = g->choice[2];
-    if (!g->choice[2].quick) {
-        memcpy(shown->place[0], g->choice[3].place[0], sizeof(shown->place[0]));
-        shown->row[0] = g->choice[3].row[0];
-        shown->done[0] = g->choice[3].done[0];
-    }
-    for (worm = 0; worm < LIERO_WORMS; worm++)
-        if (!shown->done[worm])
-            return 1;
-    return 0;
-}
-
 static int banned(const struct liero_game *g, unsigned place)
 {
     unsigned type = g->ds[LIERO_DS_WEAPON_TYPE + place];
     return type < LIERO_WEAPON_STATES && g->settings.weapon_state[type] != 0;
 }
 
-/* Randomize: five weapons drawn at random, none twice unless fewer than five are allowed (0xb309). */
-static void randomize(struct liero_game *g, struct liero_choice *c, int worm)
+/* Five weapons for a worm, none twice unless fewer than five are allowed. Randomize draws each at random (0xb309);
+   as the screen begins, only a slot with no weapon, or one that cannot be kept, is drawn (0xaa5d). */
+static void choose(struct liero_game *g, int worm, int again)
 {
-    unsigned char used[WEAPON_PLACES + 1];
+    unsigned char used[256];
     int slot, allowed = 0, t;
     for (t = 1; t <= WEAPON_TYPES; t++)
         if (g->settings.weapon_state[t] == 0)
             allowed++;
     memset(used, 0, sizeof(used));
     for (slot = 0; slot < 5; slot++) {
-        unsigned place = rnd(g, WEAPON_PLACES) + 1;
+        unsigned place = g->places[5 * worm + slot];
         unsigned tries = 0;
+        if (again || place == 0)
+            place = rnd(g, WEAPON_PLACES) + 1;
         /* (the original would draw on for ever when no weapon is allowed: this stops after a while) */
-        if (allowed < 5)
-            while (banned(g, place) && ++tries < 10000)
-                place = rnd(g, WEAPON_PLACES) + 1;
-        else
-            while ((used[place] || banned(g, place)) && ++tries < 10000)
-                place = rnd(g, WEAPON_PLACES) + 1;
+        while ((banned(g, place) || (allowed >= 5 && used[place])) && ++tries < 10000)
+            place = rnd(g, WEAPON_PLACES) + 1;
         used[place] = 1;
-        c->place[worm][slot] = (unsigned char)place;
+        g->places[5 * worm + slot] = (unsigned char)place;
+        g->choice[0].place[worm][slot] = (unsigned char)place;
     }
 }
 
+void liero_weapons_begin(struct liero_game *g)
+{
+    int worm;
+    memset(g->choice, 0, sizeof(g->choice));
+    memset(g->keys_seen, 0, sizeof(g->keys_seen));
+    /* NEW GAME first draws the way each worm faces (0xf222), then comes to this screen. */
+    for (worm = 0; worm < LIERO_WORMS; worm++)
+        g->faces_right[worm] = rnd(g, 100) <= 50;
+    for (worm = 0; worm < LIERO_WORMS; worm++) {
+        memcpy(g->places + 5 * worm, g->settings.weapons[worm], 5);
+        choose(g, worm, 0);
+    }
+    g->choice[1] = g->choice[0];
+    g->choice[2] = g->choice[0];
+}
+
+/* The loop ends on the pass that reads the last DONE!: it copies its picture, drawn before the keys were read, and
+   sets the palette back at once (0xb529..0xb5e3). */
+int liero_weapons_shown(const struct liero_game *g, struct liero_choice *shown)
+{
+    int worm;
+    *shown = g->choice[2];
+    for (worm = 0; worm < LIERO_WORMS; worm++)
+        if (!g->choice[1].done[worm])
+            return 1;
+    return 0;
+}
+
+/* What one line of a list costs the original, in instructions: the text's width taken (0x120a3), then the text drawn
+   twice, its shadow first (0x11779, each letter 0x11676), or, on the selected line, a bar (0x11118) and the text once;
+   and what the screen's own code does round those calls, more for a weapon's line than for Randomize and DONE!. */
+static long line_cost(const struct liero_game *g, const unsigned char *s, int length, int weapon, int selected)
+{
+    long around = weapon ? (selected ? 79 : 85) : (selected ? 49 : 50);
+    long text = 29, width = 3;
+    int i, p;
+    for (i = 0; i < length; i++) {
+        const unsigned char *letter = g->ds + LIERO_DS_FONT + 64 * ((s[i] - 2) & 255);
+        text += 444;
+        for (p = 0; p < 7 * 8; p++)
+            text += letter[p] != 0;
+        width += letter[63];
+    }
+    return around + 29 + 19 * length + (selected ? 36 + 7 * width + text : 2 * text);
+}
+
+static long list_cost(const struct liero_game *g, const struct liero_choice *c, int worm)
+{
+    int row = c->row[worm], slot;
+    long cost = COLOUR_CODE + line_cost(g, (const unsigned char *)"Randomize", 9, 0, row == 0) +
+                line_cost(g, (const unsigned char *)"DONE!", 5, 0, row == 6);
+    for (slot = 1; slot <= 5; slot++) {
+        const unsigned char *name =
+            g->ds + LIERO_DS_WEAPON_NAMES + 14 * g->ds[LIERO_DS_WEAPON_TYPE + c->place[worm][slot - 1]];
+        cost += line_cost(g, name + 1, name[0] > 13 ? 13 : name[0], 1, row == slot);
+    }
+    return cost;
+}
+
 /* A key as Liero numbers it, the keys of the extended block (the arrows, right Ctrl...) counting from 88. */
-static int held_edge(const unsigned char now[LIERO_KEYS], const unsigned char before[LIERO_KEYS], int liero_key)
+static int held(const unsigned char keys[LIERO_KEYS], int liero_key)
 {
     int k = liero_key >= 88 ? liero_key + 40 : liero_key;
-    if (k < 0 || k >= LIERO_KEYS * 8)
-        return 0;
-    return (now[k >> 3] >> (k & 7) & 1) && !(before[k >> 3] >> (k & 7) & 1);
+    return k >= 0 && k < LIERO_KEYS * 8 && (keys[k >> 3] >> (k & 7) & 1);
+}
+
+/* Whether a pass that reads `liero_key` at `at` finds it down. */
+static int down(const struct liero_game *g, const unsigned char keys[LIERO_KEYS], long at, int liero_key)
+{
+    long there = KEY_AT + (liero_key >= 88 ? BYTE_WAIT : 0);
+    return held(at > there ? keys : g->keys_before, liero_key);
+}
+
+/* Left and right go to the next place in the list whose weapon is allowed (0xb07a, 0xb176). The original steps the byte
+   at five times the worm plus the line whatever the line is: on Randomize that is the last weapon of the worm before, on
+   DONE! the first of the worm after, which keeps its name on the screen. (The first worm's Randomize and the second's
+   DONE! reach a byte that is no weapon: not rebuilt.) */
+static void step_weapon(struct liero_game *g, int worm, int row, int by)
+{
+    int at = 5 * worm + row - 1;
+    unsigned place, tries = 0;
+    if (at < 0 || at >= 5 * LIERO_WORMS)
+        return;
+    place = g->places[at];
+    do
+        place = (place - 1 + WEAPON_PLACES + by) % WEAPON_PLACES + 1;
+    while (banned(g, place) && ++tries <= WEAPON_PLACES);
+    g->places[at] = (unsigned char)place;
+    if (row >= 1 && row <= 5)
+        g->choice[0].place[worm][row - 1] = (unsigned char)place;
 }
 
 void liero_weapons_keys(struct liero_game *g, const unsigned char keys[LIERO_KEYS])
 {
     struct liero_choice *c = &g->choice[0];
+    long at = LISTS_AT + SEEN_LATE;
     int worm;
-    g->choice[3] = g->choice[2];
     g->choice[2] = g->choice[1];
     g->choice[1] = g->choice[0];
     for (worm = 0; worm < LIERO_WORMS; worm++) {
         const unsigned char *k = g->settings.keys[worm];
-        int row = c->row[worm];
+        unsigned now = 0, pressed;
+        int row = c->row[worm], key;
         if (c->done[worm])
             continue;
-        if (held_edge(keys, g->keys_before, k[KEY_LEFT]) && row >= 1 && row <= 5) {
-            unsigned place = c->place[worm][row - 1], tries = 0;
-            do
-                place = place <= 1 ? WEAPON_PLACES : place - 1;
-            while (banned(g, place) && ++tries <= WEAPON_PLACES);
-            c->place[worm][row - 1] = (unsigned char)place;
-        }
-        if (held_edge(keys, g->keys_before, k[KEY_RIGHT]) && row >= 1 && row <= 5) {
-            unsigned place = c->place[worm][row - 1], tries = 0;
-            do
-                place = place >= WEAPON_PLACES ? 1 : place + 1;
-            while (banned(g, place) && ++tries <= WEAPON_PLACES);
-            c->place[worm][row - 1] = (unsigned char)place;
-        }
-        if (held_edge(keys, g->keys_before, k[KEY_UP]))
+        at += list_cost(g, c, worm);
+        for (key = KEY_UP; key <= KEY_FIRE; key++)
+            now |= (unsigned)down(g, keys, at, k[key]) << key;
+        pressed = now & ~(unsigned)g->keys_seen[worm];
+        g->keys_seen[worm] = (unsigned char)now;
+        if (pressed >> KEY_LEFT & 1)
+            step_weapon(g, worm, row, -1);
+        if (pressed >> KEY_RIGHT & 1)
+            step_weapon(g, worm, row, 1);
+        if (pressed >> KEY_UP & 1)
             row = row == 0 ? 6 : row - 1;
-        if (held_edge(keys, g->keys_before, k[KEY_DOWN]))
+        if (pressed >> KEY_DOWN & 1)
             row = row == 6 ? 0 : row + 1;
-        if (worm == 0 && row != c->row[0])
-            c->quick = row == 2 || row == 3; /* a move to the second or third line */
         c->row[worm] = (unsigned char)row;
-        if (held_edge(keys, g->keys_before, k[KEY_FIRE])) {
+        if (now >> KEY_FIRE & 1) {
             if (row == 0)
-                randomize(g, c, worm);
-            else if (row == 6) {
+                choose(g, worm, 1);
+            else if (row == 6)
                 c->done[worm] = 1;
-                if (worm == 0)
-                    c->quick = 1; /* DONE! fired */
-            }
         }
     }
 }

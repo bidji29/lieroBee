@@ -154,12 +154,16 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
         if (since >= MENU_LEAVES) {
             since -= MENU_LEAVES;
             struct liero_choice shown;
-            liero_weapons_keys(game, keys);
+            int over = 0;
+            if (since >= game->weapons_picture) /* the loop that reads the keys begins with the picture */
+                liero_weapons_keys(game, keys);
             if (since == game->weapons_picture)
                 liero_draw_weapons(game, &game->choice[0], pixels, 0);
-            else if (since > game->weapons_picture && liero_weapons_shown(game, &shown))
+            else if (since > game->weapons_picture) {
+                over = !liero_weapons_shown(game, &shown);
                 liero_draw_weapons(game, &shown, pixels, 1);
-            if (since > game->weapons_picture && !liero_weapons_shown(game, &shown)) {
+            }
+            if (over) {
                 memcpy(palette, game->palette, LIERO_PALETTE); /* every worm is done: the palette is reset */
                 game->phase = LIERO_PHASE_GAME;               /* and the game's first screen comes next */
                 game->game_frame = game->frame + 1;

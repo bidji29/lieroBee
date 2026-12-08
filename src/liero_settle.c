@@ -191,7 +191,7 @@ void liero_settle(struct liero_game *g)
     memset(g->keys_past, 0, sizeof(g->keys_past));
     for (worm = 0; worm < LIERO_WORMS; worm++) {
         /* over 50 the worm aims left (angle 32), else right (96): 0xf227 */
-        s->worm[worm].right = rnd(g, 100) <= 50;
+        s->worm[worm].right = g->faces_right[worm];
         s->worm[worm].aim = (s->worm[worm].right ? 96L : 32L) * 65536L;
     }
     for (frame = 1; frame <= PLACE_FRAMES; frame++)

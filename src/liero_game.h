@@ -112,8 +112,7 @@ enum liero_phase {
 struct liero_choice {
     unsigned char row[LIERO_WORMS];  /* 0 Randomize, 1..5 a weapon, 6 DONE! */
     unsigned char done[LIERO_WORMS]; /* DONE! was fired: the worm's list goes */
-    unsigned char place[LIERO_WORMS][5]; /* the places in the weapon list (1..40) */
-    unsigned char quick;                 /* the first worm's last change shows two steps later, not three */
+    unsigned char place[LIERO_WORMS][5]; /* the places in the weapon list (1..40) whose names are shown */
 };
 
 /* The game once it has settled (liero_settle.c): where each worm is put, then how it moves (liero_walk.c). */
@@ -174,7 +173,10 @@ struct liero_game {
     unsigned char names[LIERO_WORMS][LIERO_NAME_MAX]; /* the worms' names, as texts */
     unsigned char weapons_base[LIERO_PIXELS]; /* the weapon screen without its lists */
     unsigned char views_base[LIERO_PIXELS];   /* the menu's picture before its texts */
-    struct liero_choice choice[4];            /* the choices after this step, and after the three steps before */
+    struct liero_choice choice[3];            /* the choices after this step, and after the two steps before */
+    unsigned char places[LIERO_WORMS * 5];    /* the places as the weapon screen keeps them, a worm's five after another's */
+    unsigned char keys_seen[LIERO_WORMS];     /* the keys each worm found down the last time the weapon screen read them */
+    unsigned char faces_right[LIERO_WORMS];   /* the way each worm faces, drawn as NEW GAME is chosen */
     unsigned char keys_before[LIERO_KEYS];    /* the keys of the step before */
     unsigned char menu_row;                   /* the menu's selected item */
     unsigned char menu_rows[3];               /* the selected item after this step, and after the two steps before */
@@ -234,7 +236,7 @@ void liero_draw_early_bonuses(const struct liero_game *game, unsigned char pixel
 /* liero_weapons.c: the weapon screen's steps. */
 void liero_weapons_begin(struct liero_game *game);
 void liero_weapons_keys(struct liero_game *game, const unsigned char keys[LIERO_KEYS]);
-/* The choices as the screen shows them at this step; 0 when the screen is not redrawn (every worm is done). */
+/* The choices as the screen shows them at this step; 0 when the screen's loop ends with it (every worm is done). */
 int liero_weapons_shown(const struct liero_game *game, struct liero_choice *shown);
 void liero_weapons_palette(const struct liero_game *game, unsigned long since, unsigned char palette[LIERO_PALETTE]);
 
