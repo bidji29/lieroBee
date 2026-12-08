@@ -1,7 +1,8 @@
 /* A worm under its player's keys, a frame at a time, as LIERO.EXE's worm routine (file offset 0x285c) does it and in its
    order, as far as walking and jumping go: the cells round the place it is moving to are counted, a wall of one cell is
-   stepped up or down, the aim turns, the jump key is read, then friction, walls, gravity and the move, and last the keys
-   left and right. So a jump moves the worm on its own frame, and a direction on the next one.
+   stepped up or down, the aim turns, the jump key is read, then friction, walls, gravity and the move, the sight of the
+   weapon held, and last the keys left and right. So a jump moves the worm on its own frame, and a direction on the next
+   one.
    Not done here: the rope, changing weapon, firing, digging, a bonus picked up, damage. */
 
 #include "liero_game.h"
@@ -9,6 +10,7 @@
 #define DS_COUNTS 0x1ae  /* for each side (up, right, down, left): how many cells are looked at, less one, */
 #define DS_CELLS 0x1b2   /* and where they are, seven pairs of signed bytes (x, y) a side */
 #define DS_AIM 0x159e    /* for each of the 128 angles, the way it points: two 32-bit numbers, 65536ths of a cell */
+#define DS_WORM_COLOURS 0x28 /* a set of colours, a bit each: those of a worm's sprite that a sight stops on */
 #define UP 0
 #define RIGHT 1
 #define DOWN 2
@@ -117,6 +119,48 @@ static long wall(long speed, int after, int before)
     return speed;
 }
 
+/* 0x24e0: whether a cell is on a worm: on a pixel of the sprite it was drawn with whose colour is in the set at
+   ds:0x28, the sprite turned over when it faces left. */
+static int on_worm(const struct liero_game *g, int worm, long x, long y)
+{
+    const struct liero_worm *w = &g->settled.worm[worm];
+    long u = x - whole(w->x) + 7, v = y - whole(w->y) + 5;
+    int c;
+    if (!w->right)
+        u = 14 - u;
+    if (!w->alive || u <= 0 || u >= 14 || v < 0 || v >= 10 || w->sprite < 0 || w->sprite >= LIERO_SPRITES)
+        return 0;
+    c = g->sprites[w->sprite * 256 + v * 16 + u];
+    return g->ds[DS_WORM_COLOURS + (c >> 3)] >> (c & 7) & 1;
+}
+
+/* Where the sight of the weapon held ends (0x3c97..0x3de6), for a weapon that has one (and for the weapon type 29,
+   whose beam is not rebuilt): from the worm, a cell up, six steps of the aim out, then a step at a time while the cell
+   is one a worm passes through, the other worm is not there and the level goes on. The weapon held is the first of
+   those the weapon screen showed: changing weapon is not rebuilt. */
+static void look(struct liero_game *g, int worm)
+{
+    struct liero_worm *w = &g->settled.worm[worm];
+    int type = g->ds[LIERO_DS_WEAPON_TYPE + g->choice[0].place[worm][0]];
+    int angle = (int)(w->aim / CELL);
+    long dx = aim_part(g, angle, 0), dy = aim_part(g, angle, 1);
+    long x = w->x + 6 * dx, y = w->y - CELL + 6 * dy, cx, cy;
+    int steps = 0;
+    w->sight_hit = 0;
+    if (g->ds[LIERO_DS_WEAPON_SIGHT + type] != 1 && type != 29)
+        return;
+    do {
+        x += dx;
+        y += dy;
+        cx = whole(x);
+        cy = whole(y);
+        w->sight_hit = on_worm(g, worm ^ 1, cx, cy);
+    } while (g->tables.sets[LIERO_SET_SOLID][liero_cell(g, cx, cy) & 255] && !w->sight_hit && cx >= 0 && cx < LIERO_LEVEL_W &&
+             cy >= 0 && cy < LIERO_LEVEL_H && ++steps < 4096);
+    w->sight_x = cx;
+    w->sight_y = cy;
+}
+
 void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_KEYS])
 {
     struct liero_worm *w = &g->settled.worm[worm];
@@ -168,6 +212,8 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
         w->x += w->vx;
     if (count[w->vy > 0 ? DOWN : UP] < 2)
         w->y += w->vy;
+
+    look(g, worm);
 
     if (held(keys, k[KEY_CHANGE])) {
         w->walking = 0;

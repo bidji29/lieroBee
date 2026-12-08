@@ -31,6 +31,7 @@
 #define LIERO_DS_TEXT_COLOURS 0x206 /* weapon name, selected weapon name, DONE!, selected DONE! (colours) */
 #define LIERO_DS_WEAPON_NAMES 0x7e8 /* 14 bytes a weapon type: a length, then the letters */
 #define LIERO_DS_WEAPON_TYPE 0xa9d  /* the weapon type of each place (1..40) of the weapon list */
+#define LIERO_DS_WEAPON_SIGHT 0xb3d /* a byte for each weapon type: 1 when it has a sight */
 
 /* The sets of colours the level routines test cells against: the first five are tables of LIERO.EXE, the last two are
    unions the original makes when it starts. */
@@ -119,6 +120,7 @@ struct liero_choice {
 #define LIERO_SETTLES_AT 149 /* the game's step on which the worms are put (the counter of 150 runs out) */
 #define LIERO_BONUSES 8
 #define LIERO_SLOTS 8
+#define LIERO_NOT_YET 0x7fffffff
 #define LIERO_KEY_LAG 2 /* a step shows what the keys of this many steps before it did (measured on the references) */
 
 /* A worm as it moves: its place and speed in 65536ths of a cell, its aim in 65536ths of a 128th of a turn. */
@@ -128,6 +130,10 @@ struct liero_worm {
     int right;   /* it faces right */
     int walking; /* a direction is held */
     int jump_ready; /* the jump key has been let go since the last jump */
+    int alive;      /* its hole is cut: it is there */
+    int sprite;     /* the 16 x 16 sprite it was last drawn with */
+    long sight_x, sight_y; /* the cell its sight ends on, 0, 0 until it has looked */
+    int sight_hit;         /* its sight is on the other worm */
 };
 
 /* A bonus: where it was made, its kind (1 a weapon's box, 2 health), and the game's step it first shows on. */
@@ -142,8 +148,8 @@ struct liero_settled {
     int x[LIERO_WORMS], y[LIERO_WORMS]; /* where the worm is put, and its hole cut */
     struct liero_worm worm[LIERO_WORMS];
     unsigned char used[LIERO_SLOTS];    /* the bonuses' places in the original's list */
-    int drawn_to;                       /* the frames the bonus chance has been drawn for */
-    int shown[LIERO_WORMS];             /* the frame its hole and it show on: one after the viewport got to it */
+    int shown[LIERO_WORMS];             /* the frame its hole and it show on: one after the viewport got to it, or
+                                           LIERO_NOT_YET */
     unsigned char base[LIERO_LEVEL_CELLS]; /* the level before the holes */
 };
 
