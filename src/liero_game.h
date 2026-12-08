@@ -128,6 +128,7 @@ struct liero_worm {
     long aim, aim_speed;
     int right;   /* it faces right */
     int walking; /* a direction is held */
+    int jump_ready; /* the jump key has been let go since the last jump */
 };
 
 /* A bonus: where it was made, its kind (1 a weapon's box, 2 health), and the game's step it first shows on. */

@@ -1,8 +1,8 @@
 /* A worm under its player's keys, a frame at a time, as LIERO.EXE's worm routine (file offset 0x285c) does it and in its
-   order, as far as walking goes: the cells round the place it is moving to are counted, a wall of one cell is stepped up
-   or down, the aim turns, then friction, walls, gravity and the move, and last the keys left and right. So what a key
-   does to the speed moves the worm on the next frame.
-   Not done here: jumping, the rope, changing weapon, firing, digging, a bonus picked up, damage. */
+   order, as far as walking and jumping go: the cells round the place it is moving to are counted, a wall of one cell is
+   stepped up or down, the aim turns, the jump key is read, then friction, walls, gravity and the move, and last the keys
+   left and right. So a jump moves the worm on its own frame, and a direction on the next one.
+   Not done here: the rope, changing weapon, firing, digging, a bonus picked up, damage. */
 
 #include "liero_game.h"
 
@@ -18,7 +18,9 @@
 #define KEY_LEFT 2
 #define KEY_RIGHT 3
 #define KEY_CHANGE 5
+#define KEY_JUMP 6
 #define CELL 65536L
+#define JUMP 0xdb00L   /* taken from the speed down by a jump (0x3323) */
 #define WALK 3000      /* added to the speed each frame a direction is held (0x3f93), */
 #define WALK_LEFT_TOP (-29184)
 #define WALK_RIGHT_TOP 29184 /* while the speed is short of this (0x3f7c, 0x4000) */
@@ -144,6 +146,17 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
     }
 
     turn_aim(w, held(keys, k[KEY_UP]), held(keys, k[KEY_DOWN]));
+
+    /* A jump (0x32f2): with something under the worm, the key gives it its speed up, once for each press. The counts
+       above are those of before it, so on the frame it jumps the ground still rubs and no gravity is added. */
+    if (!held(keys, k[KEY_CHANGE])) {
+        if (!held(keys, k[KEY_JUMP]))
+            w->jump_ready = 1;
+        else if (count[DOWN] > 0 && w->jump_ready) {
+            w->vy -= JUMP;
+            w->jump_ready = 0;
+        }
+    }
 
     if (count[DOWN] > 0)
         w->vx = w->vx * 89 / 100;
