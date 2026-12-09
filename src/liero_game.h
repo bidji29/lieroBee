@@ -145,13 +145,19 @@ struct liero_bonus {
 
 /* Firing (liero_fire.c): what a worm's weapon is doing, and the bullets in flight. */
 #define LIERO_BULLETS 601
-struct liero_arm {
-    int type;     /* the weapon type held (the first of the list) */
+#define LIERO_GUNS 5 /* the weapons a worm carries */
+struct liero_gun {
+    int type;     /* its weapon type */
     int ammo;     /* shots left */
     int delay;    /* frames until it may fire again (it fires when under 0) */
     int loaded;   /* not reloading */
     long reload;  /* frames of reloading left */
-    long load_time; /* and of a whole reload */
+};
+struct liero_arm {
+    struct liero_gun gun[LIERO_GUNS]; /* in the order of the weapon screen's list */
+    int held;     /* which of them is held (changed with the change key) */
+    int changing; /* the change key was down on the worm's last frame: the weapon's name shows */
+    int taken;    /* directions the change took (1 left, 2 right): not seen again until let go */
     int cone;     /* frames of the fire cone left (-1: none) */
     int shooting; /* the fire cone shows */
     int shell;    /* frames until the shell drops (0: none) */
@@ -257,6 +263,8 @@ int liero_cell(const struct liero_game *game, long x, long y);
 
 /* liero_walk.c: a frame of a worm under its player's keys, and where its aim's ring is drawn from. */
 void liero_walk(struct liero_game *game, int worm, const unsigned char keys[LIERO_KEYS]);
+/* liero_walk.c: whether these keys hold the worm's change key. */
+int liero_changing(const struct liero_game *game, int worm, const unsigned char keys[LIERO_KEYS]);
 void liero_aim_at(const struct liero_game *game, const struct liero_worm *worm, long *x, long *y);
 long liero_aim_part(const struct liero_game *game, int angle, int part);
 /* 0x24e0: whether the cell (x, y) is on a pixel of the worm's sprite that a shot stops on. */
@@ -264,6 +272,8 @@ int liero_on_worm(const struct liero_game *game, int worm, long x, long y);
 /* liero_fire.c: the weapon held, fired as the keys say (called from liero_walk), the bullets moved, and drawn. */
 void liero_fire_init(struct liero_game *game);
 void liero_fire_worm(struct liero_game *game, int worm, int fire, int change);
+/* liero_fire.c: the change key (called from liero_walk, after the sight): the directions it takes are cleared. */
+void liero_fire_change(struct liero_game *game, int worm, int change, int *left, int *right);
 void liero_fire_objects(struct liero_game *game, int frame);
 /* liero_settle.c: where the two viewports stand on the settled game's frame, shaking not counted. */
 void liero_camera(struct liero_game *game, int frame, int vx[LIERO_WORMS], int vy[LIERO_WORMS]);
@@ -311,7 +321,9 @@ void liero_cut_hole(struct liero_game *game, int x, int y, unsigned texture);
 /* liero_settle.c: the worms put, the holes cut (at the game's start), a frame once settled, and its screen. */
 void liero_settle(struct liero_game *game);
 void liero_settled_frame(struct liero_game *game, unsigned long frame, const unsigned char keys[LIERO_KEYS]);
-void liero_draw_settled(struct liero_game *game, unsigned char pixels[LIERO_PIXELS], unsigned long frame);
+/* `keys` are those in the original's table by the time it draws: a step newer than those the worms moved under. */
+void liero_draw_settled(struct liero_game *game, unsigned char pixels[LIERO_PIXELS], unsigned long frame,
+                        const unsigned char keys[LIERO_KEYS]);
 /* The bonuses made while the bars load, over the game's first screen, at its step gs. */
 void liero_draw_early_bonuses(const struct liero_game *game, unsigned char pixels[LIERO_PIXELS], unsigned long gs);
 /* liero_weapons.c: the weapon screen's steps. */

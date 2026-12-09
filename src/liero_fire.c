@@ -1,9 +1,9 @@
 /* A worm firing the weapon it holds, as LIERO.EXE does it (the worm routine at 0x285c, its block at 0x348c; the bullet
    made at 0x132f0 and moved at 0x60d4), and what a shot leaves: the fire cone, the shell (a light object, 0x54a9), the
    puff and the debris of a bullet that hits the ground (0x135b4), and the dent in the ground. Each kind of weapon and of
-   object has its numbers in LIERO.EXE's data segment, one table for each, a byte or a word for each kind. Only the first
-   weapon of a worm's list is held (changing weapon is not rebuilt), and only bullets of the plain kind (a pixel that
-   flies on, falls, and stops on dirt or on a worm) are rebuilt.
+   object has its numbers in LIERO.EXE's data segment, one table for each, a byte or a word for each kind. A worm carries
+   five weapons, each with its own shots, delay and loading, and holds one (the change key and left or right: 0x3e01).
+   Only bullets of the plain kind (a pixel that flies on, falls, and stops on dirt or on a worm) are rebuilt.
 
    The frame's order (0xbed8): the worms (this file's liero_fire_worm, from liero_walk), then the objects, in the loops of
    0x75d6: the puffs, the bullets, the light objects, each drawn where it is and then moved, in the order of its slots. */
@@ -137,16 +137,26 @@ static int in_ground(const struct liero_game *g, long x, long y)
     return in_set(g, LIERO_SET_DIGGABLE, liero_cell(g, x, y));
 }
 
+/* The frames a weapon type takes to load (the original's table at ds:0x6478, made as the game starts: 0xbe5e). */
+static long loading_time(const struct liero_game *g, int type)
+{
+    long t = (long)tword(g, DS_LOADING, type) * g->settings.loading_times / 100;
+    return t ? t : 1;
+}
+
 void liero_fire_init(struct liero_game *g)
 {
-    int worm;
+    int worm, i;
     struct liero_fire *f = &g->settled.fire;
     memset(f, 0, sizeof(*f));
     for (worm = 0; worm < LIERO_WORMS; worm++) {
         struct liero_arm *a = &f->arm[worm];
-        a->type = g->ds[LIERO_DS_WEAPON_TYPE + g->choice[0].place[worm][0]];
-        a->ammo = tbyte(g, DS_AMMO, a->type);
-        a->loaded = 1;
+        for (i = 0; i < LIERO_GUNS; i++) {
+            struct liero_gun *gun = &a->gun[i];
+            gun->type = g->ds[LIERO_DS_WEAPON_TYPE + g->choice[0].place[worm][i]];
+            gun->ammo = tbyte(g, DS_AMMO, gun->type);
+            gun->loaded = 1;
+        }
         a->cone = -1;
         g->settled.worm[worm].health = g->settings.health[worm];
     }
@@ -490,30 +500,31 @@ void liero_fire_worm(struct liero_game *g, int worm, int fire, int change)
 {
     struct liero_worm *w = &g->settled.worm[worm];
     struct liero_arm *a = &g->settled.fire.arm[worm];
-    int type = a->type, angle = (int)(w->aim / CELL) & 255;
-    if (a->delay >= 0)
-        a->delay--;
-    if (a->ammo < 1) { /* 0x3370: out of shots, the weapon loads again */
-        long t = (long)tword(g, DS_LOADING, type) * g->settings.loading_times / 100;
-        a->loaded = 0;
-        a->reload = a->load_time = t ? t : 1;
-        a->ammo = tbyte(g, DS_AMMO, type);
+    struct liero_gun *gun = &a->gun[a->held];
+    int type = gun->type, angle = (int)(w->aim / CELL) & 255, n;
+    for (n = 0; n < LIERO_GUNS; n++) /* 0x3340: every weapon's delay runs down, held or not */
+        if (a->gun[n].delay >= 0)
+            a->gun[n].delay--;
+    if (gun->ammo < 1) { /* 0x3370: out of shots, the weapon loads again; only the one held goes on loading */
+        gun->loaded = 0;
+        gun->reload = loading_time(g, type);
+        gun->ammo = tbyte(g, DS_AMMO, type);
     }
-    if (a->reload > 0) {
-        a->reload--;
-        if (a->reload < 1)
-            a->loaded = 1;
+    if (gun->reload > 0) {
+        gun->reload--;
+        if (gun->reload < 1)
+            gun->loaded = 1;
     }
     if (a->cone >= 0) {
         a->cone--;
         if (a->cone == 0)
             a->shooting = 0;
     }
-    if (fire && !change && a->loaded && a->delay < 0) {
+    if (fire && !change && gun->loaded && gun->delay < 0) {
         long dist = tbyte(g, DS_DISTANCE, type) + 5, x, y;
         int parts = tbyte(g, DS_PARTS, type), i;
-        a->ammo--;
-        a->delay = tword(g, DS_DELAY, type);
+        gun->ammo--;
+        gun->delay = tword(g, DS_DELAY, type);
         a->shooting = 1;
         a->cone = tbyte(g, DS_FIRE_CONE, type);
         x = w->x + dist * liero_aim_part(g, angle, 0);
@@ -556,6 +567,45 @@ void liero_fire_worm(struct liero_game *g, int worm, int fire, int change)
             long vy = -20000 - (long)rnd(g, 20000);
             make_nobj(g, 8, 0, w->x >> 16, w->y >> 16, vx, vy, -1);
         }
+    }
+}
+
+/* 0x3e01..0x3f3d: while the change key is down, left and right go to the weapon before and the next, round from one end
+   to the other, one weapon for each press: the original takes the key out of its table of keys as it reads it (and, on
+   the first frame of the change, a direction already held, whatever follows). With LOAD+CHANGE off it reads neither
+   while the weapon held loads. A change also puts the fire cone out and, on the weapon it comes to, the sight's end on
+   the worm's own cell. (It also zeroes a word of the worm, +0x52, 0x3ec5, that nothing here uses.) A taken key is not
+   seen again until it is let go (the keyboard's own repeat of a key held long is
+   not rebuilt, as on the weapon screen). */
+void liero_fire_change(struct liero_game *g, int worm, int change, int *left, int *right)
+{
+    struct liero_worm *w = &g->settled.worm[worm];
+    struct liero_arm *a = &g->settled.fire.arm[worm];
+    int down = (*left ? 1 : 0) | (*right ? 2 : 0), by = 0;
+    a->taken &= down;
+    if (change && !a->changing)
+        a->taken = down;
+    a->changing = change;
+    *left = *left && !(a->taken & 1);
+    *right = *right && !(a->taken & 2);
+    if (!change)
+        return;
+    a->shooting = 0;
+    if (!a->gun[a->held].loaded && !g->settings.load_change)
+        return;
+    if (*left) {
+        a->held = (a->held + LIERO_GUNS - 1) % LIERO_GUNS;
+        a->taken |= 1;
+        by++;
+    }
+    if (*right) {
+        a->held = (a->held + 1) % LIERO_GUNS;
+        a->taken |= 2;
+        by++;
+    }
+    if (by) {
+        w->sight_x = hi(w->x);
+        w->sight_y = hi(w->y);
     }
 }
 
@@ -782,7 +832,7 @@ void liero_fire_cone(const struct liero_game *g, unsigned char *pixels, int view
     const struct liero_worm *w = &g->settled.worm[worm];
     const struct liero_arm *a = &g->settled.fire.arm[worm];
     int k, face = w->right, count, r, c, left, top, sprite;
-    if (!w->alive || !a->shooting || tbyte(g, DS_FIRE_CONE, a->type) <= 0)
+    if (!w->alive || !a->shooting || tbyte(g, DS_FIRE_CONE, a->gun[a->held].type) <= 0)
         return;
     k = (int)(w->aim / CELL) - 12 - (face ? 0x31 : 0);
     k /= 8;
@@ -845,7 +895,7 @@ void liero_fire_status(struct liero_game *g, unsigned char *pixels)
     int worm;
     for (worm = 0; worm < LIERO_WORMS; worm++) {
         const struct liero_worm *w = &g->settled.worm[worm];
-        const struct liero_arm *a = &f->arm[worm];
+        const struct liero_gun *a = &f->arm[worm].gun[f->arm[worm].held];
         int x = g->ds[DS_BAR_X + 2 * worm] | g->ds[DS_BAR_X + 2 * worm + 1] << 8, len, blink, row;
         if (!w->alive)
             continue;
@@ -854,7 +904,7 @@ void liero_fire_status(struct liero_game *g, unsigned char *pixels)
         if (a->loaded)
             len = a->ammo > 0 && tbyte(g, DS_AMMO, a->type) ? a->ammo * 100 / tbyte(g, DS_AMMO, a->type) : 0;
         else
-            len = 100 - (int)(a->reload * 100 / (a->load_time ? a->load_time : 1));
+            len = 100 - (int)(a->reload * 100 / loading_time(g, a->type));
         bar(pixels, x, 166, len, 0xf5 + len / 10);
         /* 0x7c7e: while it loads the weapon's name of the state blinks, eleven frames of twenty */
         blink = !a->loaded && ((LIERO_SETTLES_AT + f->frame) & 0xffff) % 20 > 10;

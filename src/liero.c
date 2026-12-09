@@ -140,7 +140,10 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
         /* The keys of LIERO_KEY_LAG steps ago are the ones this step's screen shows. */
         if (gs >= LIERO_SETTLES_AT) {
             liero_settled_frame(game, gs - LIERO_SETTLES_AT + 1, game->keys_past[gs % LIERO_KEY_LAG]);
-            liero_draw_settled(game, pixels, gs - LIERO_SETTLES_AT + 1);
+            /* The drawing reads the table of keys again (0x999b), later in the frame than the worms' moves, and finds
+               there the keys of the step after theirs: measured on the references, as LIERO_KEY_LAG is. */
+            liero_draw_settled(game, pixels, gs - LIERO_SETTLES_AT + 1,
+                               game->keys_past[(gs + LIERO_KEY_LAG - 1) % LIERO_KEY_LAG]);
         } else
             liero_draw_early_bonuses(game, pixels, gs);
         memcpy(game->keys_past[gs % LIERO_KEY_LAG], keys, LIERO_KEYS);

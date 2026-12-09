@@ -22,6 +22,7 @@
 #define BONUS_FRAMES 600     /* by then a bonus lies still */
 #define SMALL_PICTURES 28174 /* where LIERO.CHR's 7 x 7 pictures start, worked back, not read from the loader: the box is
                                 found at 33074, and LIERO.EXE's table gives it number 100 */
+#define SMALL_LETTERS 34548  /* where its 4 x 4 letters start (LIERO.EXE's loader, 0xf41b: 0x1c0 bytes at 0x86f4) */
 #define DS_BONUS_PICTURE 0x135d  /* in LIERO.EXE's data segment, a byte for each kind of bonus: its small picture */
 #define APPEARING 8              /* the kind of animated object made where a bonus appears (0x233e) */
 #define DS_OBJECT_DELAY 0x13ad   /* for each kind of animated object: the frames a picture stays, less one, */
@@ -417,7 +418,8 @@ static void draw_sight(struct liero_game *g, unsigned char *pixels, int view, in
     int dx = abs(to_x - x), dy = abs(to_y - y);
     int sx = to_x > x ? 1 : to_x < x ? -1 : 0, sy = to_y > y ? 1 : to_y < y ? -1 : 0;
     int steps = dx > dy ? dx : dy, over = -(steps / 2), i;
-    if (g->ds[LIERO_DS_WEAPON_SIGHT + g->ds[LIERO_DS_WEAPON_TYPE + g->choice[0].place[worm][0]]] != 1)
+    const struct liero_arm *a = &g->settled.fire.arm[worm];
+    if (!a->gun[a->held].loaded || g->ds[LIERO_DS_WEAPON_SIGHT + a->gun[a->held].type] != 1) /* 0x958b */
         return;
     for (i = 0; i < steps; i++) {
         over += dx > dy ? dy : dx;
@@ -454,6 +456,29 @@ static void draw_aim(const struct liero_game *g, unsigned char *pixels, int worm
                 put(pixels, worm, (int)ax - vx + x, (int)ay - vy + y, picture[x * 7 + y]);
 }
 
+/* 0x99ac..0x9a7d: while a worm's change key is down (as the drawing finds the keys), the name of the weapon it holds,
+   above it in its own viewport: letters of 4 x 4 pixels from LIERO.CHR (A first, a column after the other), a space left empty, centred by the name's
+   length and clipped to the viewport. */
+static void draw_name(const struct liero_game *g, unsigned char *pixels, int worm, int vx, int vy)
+{
+    const struct liero_worm *w = &g->settled.worm[worm];
+    const struct liero_arm *a = &g->settled.fire.arm[worm];
+    const unsigned char *name = g->ds + LIERO_DS_WEAPON_NAMES + 14 * a->gun[a->held].type;
+    int length = name[0] > 13 ? 13 : name[0], i, x, y;
+    int left = (int)(w->x / 65536) - vx + 1 - 2 * length, top = (int)(w->y / 65536) - vy - 10;
+    for (i = 0; i < length; i++) {
+        int c = name[i + 1];
+        const unsigned char *letter;
+        if (c < 'A' || c > 'Z' || g->chr.size < (size_t)SMALL_LETTERS + (c - 'A' + 1) * 16)
+            continue;
+        letter = g->chr.data + SMALL_LETTERS + (c - 'A') * 16;
+        for (y = 0; y < 4; y++)
+            for (x = 0; x < 4; x++)
+                if (letter[x * 4 + y])
+                    put(pixels, worm, left + 4 * i + x, top + y, letter[x * 4 + y]);
+    }
+}
+
 /* The two viewports at `frame` frames after the worms were put (the first is 1). Until its worm is there, each walks four
    cells a frame to where the worm will be (80 up and to the left of it, but inside the level); once the worm is there
    (its hole shows too) the viewport is on it, wherever it goes (0x763c). A worm shows in either viewport it is in. */
@@ -479,7 +504,8 @@ void liero_camera(struct liero_game *g, int f, int vx[LIERO_WORMS], int vy[LIERO
     }
 }
 
-void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS], unsigned long frame)
+void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS], unsigned long frame,
+                        const unsigned char keys[LIERO_KEYS])
 {
     struct liero_settled *s = &g->settled;
     int worm, view, x, y, i, j, f = (int)frame, vx[LIERO_WORMS], vy[LIERO_WORMS];
@@ -509,8 +535,11 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
                 liero_fire_cone(g, pixels, view, worm, vx[view], vy[view]);
                 draw_worm(g, pixels, view, worm, vx[view], vy[view], LIERO_SETTLES_AT + f);
             }
-        if (f >= s->shown[view])
+        if (f >= s->shown[view]) {
             draw_aim(g, pixels, view, vx[view], vy[view]);
+            if (liero_changing(g, view, keys))
+                draw_name(g, pixels, view, vx[view], vy[view]);
+        }
     }
     liero_fire_specks(g, pixels, vx, vy);
     liero_fire_status(g, pixels);
