@@ -63,7 +63,8 @@ struct liero_settings {
     unsigned char blood;        /* in percent */
     unsigned char shadows;
     unsigned char options_name[9]; /* the name of the options file, as a text */
-    unsigned char weapons[LIERO_WORMS][5];       /* each worm's five weapons, as places 1..40 of the weapon list */
+    unsigned short health[LIERO_WORMS];          /* the health each worm starts with */
+    unsigned char weapons[LIERO_WORMS][5];      /* each worm's five weapons, as places 1..40 of the weapon list */
     unsigned char weapon_state[LIERO_WEAPON_STATES]; /* by weapon type: 0 is allowed (anything else is not) */
     unsigned char keys[LIERO_WORMS][7];          /* each worm's keys: up, down, left, right, fire, change, jump */
     unsigned char name[LIERO_WORMS][21];         /* a worm's name given in the file: a length, then the letters */
@@ -134,6 +135,7 @@ struct liero_worm {
     int sprite;     /* the 16 x 16 sprite it was last drawn with */
     long sight_x, sight_y; /* the cell its sight ends on, 0, 0 until it has looked */
     int sight_hit;         /* its sight is on the other worm */
+    int health;
 };
 
 /* A bonus: where it was made, its kind (1 a weapon's box, 2 health), and the game's step it first shows on. */
@@ -141,7 +143,62 @@ struct liero_bonus {
     int x, y, kind, at;
 };
 
+/* Firing (liero_fire.c): what a worm's weapon is doing, and the bullets in flight. */
+#define LIERO_BULLETS 601
+struct liero_arm {
+    int type;     /* the weapon type held (the first of the list) */
+    int ammo;     /* shots left */
+    int delay;    /* frames until it may fire again (it fires when under 0) */
+    int loaded;   /* not reloading */
+    long reload;  /* frames of reloading left */
+    long load_time; /* and of a whole reload */
+    int cone;     /* frames of the fire cone left (-1: none) */
+    int shooting; /* the fire cone shows */
+    int shell;    /* frames until the shell drops (0: none) */
+};
+struct liero_bullet {
+    int type, owner;
+    long x, y, vx, vy; /* 65536ths of a cell */
+    int colour;
+    long life;
+};
+#define LIERO_NOBJECTS 601 /* light objects: the shell a shot leaves (type 8) is one */
+#define LIERO_DIRTY 4096
+struct liero_nobj {
+    int type, cur; /* cur: the picture (from the kind's first), or a colour */
+    long x, y, vx, vy, timer; /* 65536ths of a cell */
+};
+#define LIERO_SOBJECTS 701 /* animated objects: the puff of an explosion is one */
+struct liero_sobj {
+    int type, x, y, frame, delay; /* x, y: the picture's corner */
+};
+#define LIERO_PARTS 701 /* the specks (blood) a light object leaves, drawn over the worms */
+struct liero_part {
+    int colour; /* 0: the slot is free */
+    long x, y, vx, vy;
+};
+struct liero_fire {
+    struct liero_part part[LIERO_PARTS];
+    struct liero_nobj nobj[LIERO_NOBJECTS];
+    struct liero_sobj sobj[LIERO_SOBJECTS];
+    struct liero_nobj ndrawn[LIERO_NOBJECTS]; /* the objects as the frame's drawing finds them: before they move */
+    struct liero_sobj sdrawn[LIERO_SOBJECTS];
+    short pending[LIERO_LEVEL_CELLS]; /* a cell the frame changed after the level was drawn: what the screen shows (-1: none) */
+    int dirty[LIERO_DIRTY], dirtied;
+    int frame; /* the settled game's frame */
+    int health_shown[LIERO_WORMS]; /* the health the frame's bars show: as it was before the objects moved */
+    int text_on[LIERO_WORMS];      /* the blinking "Reloading..." is on the screen */
+    unsigned char text_under[LIERO_WORMS][5 * 100]; /* the rows it covers outside the weapon's bar */
+    long shake[LIERO_WORMS];        /* each viewport's shaking: a 32-bit number whose high word is how far, in cells */
+    int shake_dx[LIERO_WORMS], shake_dy[LIERO_WORMS]; /* where this frame's draws put the viewport */
+    int view_x[LIERO_WORMS], view_y[LIERO_WORMS];     /* the viewports as this frame draws them */
+    struct liero_arm arm[LIERO_WORMS];
+    struct liero_bullet bullet[LIERO_BULLETS]; /* a slot with type 0 is free: a shot takes the first free one */
+    struct liero_bullet bdrawn[LIERO_BULLETS]; /* the bullets as the frame's drawing finds them: before they move */
+};
+
 struct liero_settled {
+    struct liero_fire fire;
     int ready;
     int bonuses;
     struct liero_bonus bonus[LIERO_BONUSES];
@@ -201,6 +258,24 @@ int liero_cell(const struct liero_game *game, long x, long y);
 /* liero_walk.c: a frame of a worm under its player's keys, and where its aim's ring is drawn from. */
 void liero_walk(struct liero_game *game, int worm, const unsigned char keys[LIERO_KEYS]);
 void liero_aim_at(const struct liero_game *game, const struct liero_worm *worm, long *x, long *y);
+long liero_aim_part(const struct liero_game *game, int angle, int part);
+/* 0x24e0: whether the cell (x, y) is on a pixel of the worm's sprite that a shot stops on. */
+int liero_on_worm(const struct liero_game *game, int worm, long x, long y);
+/* liero_fire.c: the weapon held, fired as the keys say (called from liero_walk), the bullets moved, and drawn. */
+void liero_fire_init(struct liero_game *game);
+void liero_fire_worm(struct liero_game *game, int worm, int fire, int change);
+void liero_fire_objects(struct liero_game *game, int frame);
+/* liero_settle.c: where the two viewports stand on the settled game's frame, shaking not counted. */
+void liero_camera(struct liero_game *game, int frame, int vx[LIERO_WORMS], int vy[LIERO_WORMS]);
+/* liero_settle.c: a cell of the level as the screen shows it on the settled game's frame (holes in). */
+int liero_level_shown(const struct liero_game *game, int frame, int x, int y);
+/* liero_fire.c: cells changed after the level was drawn show as they were: put back in a viewport. */
+void liero_fire_unchanged(const struct liero_game *game, unsigned char *pixels, int view, int vx, int vy);
+void liero_fire_draw(const struct liero_game *game, unsigned char *pixels, int view, int vx, int vy);
+/* liero_fire.c: the specks, drawn over everything else in the viewports (which start at vx, vy) and then moved. */
+void liero_fire_specks(struct liero_game *game, unsigned char *pixels, const int vx[LIERO_WORMS], const int vy[LIERO_WORMS]);
+void liero_fire_cone(const struct liero_game *game, unsigned char *pixels, int view, int worm, int vx, int vy);
+void liero_fire_status(struct liero_game *game, unsigned char *pixels);
 
 /* liero_files.c: 0 when a file is not what the program expects. */
 int liero_read_settings(struct liero_settings *settings, const struct liero_file *file);

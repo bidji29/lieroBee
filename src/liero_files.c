@@ -44,7 +44,8 @@
    states, 0x6720 the keys, 0x66ec and 0x6701 the worms' names. */
 #define SETTINGS_WEAPON_STATE 19
 #define SETTINGS_WEAPONS 65 /* a worm's weapons are places 1..5 from here, five bytes a worm */
-#define SETTINGS_NAME 80    /* two names of 21 bytes: a length, then the letters */
+#define SETTINGS_HEALTH 76  /* two words: each worm's health */
+#define SETTINGS_NAME 80   /* two names of 21 bytes: a length, then the letters */
 #define SETTINGS_KEYS 132   /* seven keys a worm, as Liero numbers them */
 #define SETTINGS_NEEDED (SETTINGS_KEYS + 14)
 
@@ -79,6 +80,8 @@ int liero_read_settings(struct liero_settings *settings, const struct liero_file
             settings->name[len][0] = 0;
     }
     memcpy(settings->weapon_state, d + SETTINGS_WEAPON_STATE, LIERO_WEAPON_STATES);
+    for (len = 0; len < LIERO_WORMS; len++) /* two words at 0x66e8: the health each worm starts with */
+        settings->health[len] = (unsigned short)(d[SETTINGS_HEALTH + 2 * len] | d[SETTINGS_HEALTH + 2 * len + 1] << 8);
     return 1;
 }
 

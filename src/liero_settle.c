@@ -215,6 +215,7 @@ void liero_settle(struct liero_game *g)
     for (worm = 0; worm < LIERO_WORMS; worm++)
         s->shown[worm] = LIERO_NOT_YET;
     s->ready = 1;
+    liero_fire_init(g);
 }
 
 /* A frame of the settled game (the first is 1), before it is drawn: the bonus chance (the first frame's is drawn above),
@@ -236,6 +237,7 @@ void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsign
             s->worm[worm].alive = 1;
         } else if (f > s->shown[worm])
             liero_walk(g, worm, keys);
+    liero_fire_objects(g, f);
 }
 
 static void put(unsigned char *pixels, int worm, int x, int y, unsigned char colour)
@@ -363,6 +365,11 @@ static int level_at(const struct liero_game *g, int frame, int x, int y)
     return s->base[i];
 }
 
+int liero_level_shown(const struct liero_game *g, int frame, int x, int y)
+{
+    return level_at(g, frame, x, y);
+}
+
 /* A worm in a viewport (`view`) that starts at (vx, vy), on the game's frame `count` (0x94d2): its shadow, then it.
    The sprite is one of seven by the angle it aims at, from the standing set, or while it walks from the set of the
    walk's phase, eight frames each. Facing left it is the same sprite turned over, a cell further left. */
@@ -450,12 +457,10 @@ static void draw_aim(const struct liero_game *g, unsigned char *pixels, int worm
 /* The two viewports at `frame` frames after the worms were put (the first is 1). Until its worm is there, each walks four
    cells a frame to where the worm will be (80 up and to the left of it, but inside the level); once the worm is there
    (its hole shows too) the viewport is on it, wherever it goes (0x763c). A worm shows in either viewport it is in. */
-void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS], unsigned long frame)
+void liero_camera(struct liero_game *g, int f, int vx[LIERO_WORMS], int vy[LIERO_WORMS])
 {
     struct liero_settled *s = &g->settled;
-    int worm, view, x, y, i, j, f = (int)frame, vx[LIERO_WORMS], vy[LIERO_WORMS];
-    if (!s->ready)
-        return;
+    int worm;
     for (worm = 0; worm < LIERO_WORMS; worm++) {
         int ff, tx = clamp((int)(s->worm[worm].x / 65536) - 80, 346), ty = clamp((int)(s->worm[worm].y / 65536) - 80, 192);
         vx[worm] = vy[worm] = 0;
@@ -472,10 +477,24 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
         if (s->shown[worm] == LIERO_NOT_YET && abs(tx - vx[worm]) < 5 && abs(ty - vy[worm]) < 5)
             s->shown[worm] = f + 1;
     }
+}
+
+void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS], unsigned long frame)
+{
+    struct liero_settled *s = &g->settled;
+    int worm, view, x, y, i, j, f = (int)frame, vx[LIERO_WORMS], vy[LIERO_WORMS];
+    if (!s->ready)
+        return;
+    liero_camera(g, f, vx, vy);
+    for (worm = 0; worm < LIERO_WORMS; worm++) { /* an explosion shakes the screen (drawn at 0x78bb) */
+        vx[worm] = clamp(vx[worm] + s->fire.shake_dx[worm], 346);
+        vy[worm] = clamp(vy[worm] + s->fire.shake_dy[worm], 192);
+    }
     for (view = 0; view < LIERO_WORMS; view++) {
         for (y = 0; y < 158; y++)
             for (x = 0; x < 158; x++)
                 pixels[y * LIERO_WIDTH + 160 * view + x] = (unsigned char)level_at(g, f, vx[view] + x, vy[view] + y);
+        liero_fire_unchanged(g, pixels, view, vx[view], vy[view]);
         for (i = 0; i < s->bonuses; i++) {
             int t = LIERO_SETTLES_AT - 1 + f - s->bonus[i].at;
             if (t >= 0)
@@ -483,14 +502,18 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
         }
         for (i = 0; i < s->bonuses; i++)
             draw_appearing(g, pixels, view, &s->bonus[i], LIERO_SETTLES_AT - 1 + f - s->bonus[i].at, vx[view], vy[view]);
+        liero_fire_draw(g, pixels, view, vx[view], vy[view]);
         for (worm = LIERO_WORMS - 1; worm >= 0; worm--) /* the second worm first (0x94aa), each after its sight */
             if (f >= s->shown[worm]) {
                 draw_sight(g, pixels, view, worm, vx[view], vy[view]);
+                liero_fire_cone(g, pixels, view, worm, vx[view], vy[view]);
                 draw_worm(g, pixels, view, worm, vx[view], vy[view], LIERO_SETTLES_AT + f);
             }
         if (f >= s->shown[view])
             draw_aim(g, pixels, view, vx[view], vy[view]);
     }
+    liero_fire_specks(g, pixels, vx, vy);
+    liero_fire_status(g, pixels);
     for (j = 0; j < 35; j++) /* the map, from the level as it is now */
         for (i = 0; i < 51; i++)
             pixels[(162 + j) * LIERO_WIDTH + 134 + i] = (unsigned char)level_at(g, f, 5 + 10 * i, 5 + 10 * j);

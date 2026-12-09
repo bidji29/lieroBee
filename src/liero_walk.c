@@ -19,6 +19,7 @@
 #define KEY_DOWN 1
 #define KEY_LEFT 2
 #define KEY_RIGHT 3
+#define KEY_FIRE 4
 #define KEY_CHANGE 5
 #define KEY_JUMP 6
 #define CELL 65536L
@@ -59,6 +60,11 @@ static long aim_part(const struct liero_game *g, int angle, int part)
 {
     const unsigned char *p = g->ds + DS_AIM + 8 * (angle & 127) + 4 * part;
     return (long)(int32_t)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24);
+}
+
+long liero_aim_part(const struct liero_game *g, int angle, int part)
+{
+    return aim_part(g, angle, part);
 }
 
 /* Where the aim's ring is drawn from (0x93d7..0x9481): 16 cells out along the angle from one left and two up. */
@@ -121,7 +127,7 @@ static long wall(long speed, int after, int before)
 
 /* 0x24e0: whether a cell is on a worm: on a pixel of the sprite it was drawn with whose colour is in the set at
    ds:0x28, the sprite turned over when it faces left. */
-static int on_worm(const struct liero_game *g, int worm, long x, long y)
+int liero_on_worm(const struct liero_game *g, int worm, long x, long y)
 {
     const struct liero_worm *w = &g->settled.worm[worm];
     long u = x - whole(w->x) + 7, v = y - whole(w->y) + 5;
@@ -154,7 +160,7 @@ static void look(struct liero_game *g, int worm)
         y += dy;
         cx = whole(x);
         cy = whole(y);
-        w->sight_hit = on_worm(g, worm ^ 1, cx, cy);
+        w->sight_hit = liero_on_worm(g, worm ^ 1, cx, cy);
     } while (g->tables.sets[LIERO_SET_SOLID][liero_cell(g, cx, cy) & 255] && !w->sight_hit && cx >= 0 && cx < LIERO_LEVEL_W &&
              cy >= 0 && cy < LIERO_LEVEL_H && ++steps < 4096);
     w->sight_x = cx;
@@ -201,6 +207,8 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
             w->jump_ready = 0;
         }
     }
+
+    liero_fire_worm(g, worm, held(keys, k[KEY_FIRE]), held(keys, k[KEY_CHANGE]));
 
     if (count[DOWN] > 0)
         w->vx = w->vx * 89 / 100;
