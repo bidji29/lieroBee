@@ -226,7 +226,24 @@ void liero_cut_hole(struct liero_game *g, int x, int y, unsigned texture)
     cut_tunnel(g, x, y, g->sprites + t->tunnel_mask * 256, g->sprites + (t->tunnel_texture + texture % t->tunnel_textures) * 256);
 }
 
-/* LIERO.EXE 0x124a4: whether a square of the level, `size` cells wide from (x, y) and one more, holds no rock. */
+/* What the search below reads at (x, y). The original finds a row through its table of far pointers, one a row, and adds
+   the column to the pointer's offset, which is small. So a column past the right side is the next row's, but one further
+   left than the offset goes round the 64 KiB segment and is read 65,536 cells on, not on the row before: clock-arms-1's
+   step 60 shows it. The offsets, 0 or 8, are inferred (rows one after the other from a paragraph's start, as ROW_MINUS_3
+   in liero_settle.c has it): no frame tells them from other small ones. What the table gives for a row above or below the
+   level, and what lies past the level's end, is taken to hold no rock. */
+static int searched(const struct liero_game *g, int x, int y)
+{
+    long at = (long)y * W + x;
+    if (y < 0 || y >= H)
+        return 0;
+    if (x + (int)((long)y * W & 15) < 0)
+        at += 65536;
+    return cell_at(g, at, 0);
+}
+
+/* LIERO.EXE 0x124a4: whether a square of the level, `size` cells wide from (x, y) and one more, holds no rock. A rock
+   read outside the level is passed over, but it takes instructions. */
 static int free_of_rock(struct liero_game *g, int x, int y, int size)
 {
     int i, j;
@@ -235,7 +252,7 @@ static int free_of_rock(struct liero_game *g, int x, int y, int size)
         EV(g, LIERO_EV_FR_COL);
         for (j = y; j <= y + size; j++) {
             EV(g, LIERO_EV_FR_CELL);
-            if (!in_set(g, LIERO_SET_ROCK, cell_at(g, i, j)))
+            if (!in_set(g, LIERO_SET_ROCK, searched(g, i, j)))
                 continue;
             EV(g, LIERO_EV_FR_IN);
             if (j <= -1)
@@ -347,9 +364,9 @@ static void shade_edges(struct liero_game *g)
    whole sum of the events above (the counts in g->events): so the total is one too, each event with its price in
    instructions (a price may be negative or take another event's share, since the events nest). Two loops the original
    may skip altogether (the patches and the stones, when none is drawn) are added apart. The total is the interpreter's
-   own on 25 of the 28 clocks of the scripts (clock-idle-9's too) and on 29 of 32 others; elsewhere it is off by a few
-   hundred instructions at most, where the search for a rock-free place reads beside the level: what the original reads
-   there depends on where its memory lies. Interrupts of the timer are not counted. */
+   own on all 36 clocks of the scripts, the levels the same too. Where the search for a rock-free place reads outside
+   the level (see searched), the interpreter had zeros there as this program does: what the original's machine holds
+   round its row table and past its level is not known. Interrupts of the timer are not counted. */
 static const int event_cost[LIERO_EV_COUNT] = {
     17347, -50, -46, -42, -38, -34, 20,                             /* patches */
     65, 573, 11, 8, -27, -25, -15,                                  /* sprites put on the level */
@@ -385,16 +402,18 @@ static unsigned long ceil_steps(double steps)
    fade 0x1147a with brightness 0), one colour after the other, colour 0 first. A pass of its loop is 67 instructions, of
    which four write a port; the DOS machine of the references charges a port write 29 instructions more (40000 / 1365,
    known from DOSBox 0.74 itself, not from this project's files), so a colour takes COLOUR_INSTRUCTIONS and all 256 take
-   0.082 of a step. The write begins w less BLACK_AFTER steps after step 1; the first frame it reaches is the one after
+   0.082 of a step. The two half-written frames below, with the levels' work, bound a colour to between 182.4 and 184.4
+   instructions (timer interrupts not counted): of whole numbers for a port write, 29 alone. The write begins w less BLACK_AFTER steps after step 1; the first frame it reaches is the one after
    that many steps rounded up, and it shows black the colours written by then: nearly always all of them, now and then
    the first ones only, the rest still those of the first screen (clock-idle-9's step 65: 213 colours).
    The first picture (the viewports, the palette still black) is shown w less PICTURE_AFTER steps rounded up, a step
    after the black palette's at least. So how long the black screen stays, one step or two, is told by where w falls
-   within a step. BLACK_AFTER and PICTURE_AFTER are measured on the references, not worked out from LIERO.EXE. The other
-   twenty-six scripts with public frames allow BLACK_AFTER within [4.658, 4.718); clock-idle-9's half-written frame, within
-   that, fixes it to one colour, [4.70521, 4.70553): no other clock has such a frame to check it by, so on another one
-   the number of colours may be off by a few. PICTURE_AFTER is within [3.419, 3.440): below by clock-game-11, above by
-   clock-idle-4. */
+   within a step. BLACK_AFTER and PICTURE_AFTER are measured on the references, not worked out from LIERO.EXE. The public
+   scripts with a whole black palette allow BLACK_AFTER within [4.658, 4.718); clock-idle-9's half-written frame, within
+   that, fixes it to one colour, [4.70521, 4.70553), and the value was set from it. clock-arms-1's step 60, half written
+   too (33 colours) and seen after, is drawn right by that value: the two frames together allow [4.70533, 4.70553).
+   That is about a hundred instructions, so on another clock the number of colours may still be off by one.
+   PICTURE_AFTER is within [3.419, 3.440): below by clock-game-11, above by clock-idle-4. */
 #define BLACK_AFTER 4.70537
 #define COLOUR_INSTRUCTIONS (67.0 + 4.0 * 29.0)
 #define PICTURE_AFTER 3.429
