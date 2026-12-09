@@ -3,7 +3,8 @@
    puff and the debris of a bullet that hits the ground (0x135b4), and the dent in the ground. Each kind of weapon and of
    object has its numbers in LIERO.EXE's data segment, one table for each, a byte or a word for each kind. A worm carries
    five weapons, each with its own shots, delay and loading, and holds one (the change key and left or right: 0x3e01).
-   Only bullets of the plain kind (a pixel that flies on, falls, and stops on dirt or on a worm) are rebuilt.
+   Only bullets drawn as a pixel are rebuilt, of the plain kind (it flies on, falls, and stops on dirt or on a worm) and
+   of the fast kind (the rifle's: the same, several times a frame), with the splinters they leave.
 
    The frame's order (0xbed8): the worms (this file's liero_fire_worm, from liero_walk), then the objects, in the loops of
    0x75d6: the puffs, the bullets, the light objects, each drawn where it is and then moved, in the order of its slots. */
@@ -44,6 +45,11 @@
 #define DS_BLOOD 0x10dd      /* byte: the specks of blood a hit draws, at 100 percent blood */
 #define DS_COLOUR 0x11cd     /* byte: a pixel bullet's colour (less a draw of 2) */
 #define DS_FRAME 0x1104      /* word: the first picture of a bullet drawn as a sprite (-1: a pixel) */
+#define DS_PATH 0x11a5       /* byte: how a bullet goes; 4: up to eight moves a frame (type 29: until it stops) */
+#define DS_SPLINTERS 0x11f5  /* byte: light objects thrown by a bullet that goes off */
+#define DS_SPLINTER 0x1245   /* byte: their kind */
+#define DS_SPLINTER_COLOUR 0x121d /* byte: their colour (less a draw of 2) */
+#define DS_SPLINTER_PLAIN 0x126d  /* byte: 1: they start with the bullet's speed, not along an angle of their own */
 
 /* The light objects' (0x54a9). */
 #define N_GRAVITY 0x4dc      /* word: added to the speed down each frame the object is free */
@@ -60,6 +66,13 @@
 #define N_TRAIL_PERIOD 0x74d /* byte: one every this many frames */
 #define N_TIMER 0x794        /* word */
 #define N_TIMER_SPREAD 0x7c4 /* word */
+#define N_HARM 0x5cd         /* byte: what the object takes from the health of a worm it is on (0: it passes) */
+#define N_BLOW 0x59d         /* byte: how much of its speed it gives that worm, in hundredths */
+#define N_HIT_EXPLODES 0x5e5 /* byte: 1: it goes off on the worm */
+#define N_HIT_GOES 0x615     /* byte: 1: otherwise it is gone */
+#define N_BLOOD 0x62d        /* byte: the specks of blood a hit draws, at 100 percent blood */
+#define N_DISTANCE 0x4c5     /* byte: how near the worm it counts as on it */
+#define N_EXPLOSION 0x6a5    /* byte: the puff an object that goes off makes (0: none) */
 
 /* The puffs' (0x135b4). */
 #define S_DELAY 0x13ad       /* byte: frames a picture stays, less one */
@@ -359,8 +372,35 @@ static void picture_to_ground(struct liero_game *g, int x0, int y0, int picture)
     }
 }
 
+static void make_sobj(struct liero_game *g, int type, int x, int y);
+
+/* 0x5ac7: an object that harms (the rifle's splinters), on a worm: the worm is pushed, hurt and bleeds. Returns 1 when
+   that is the end of the object without a puff; *off is set when it goes off. */
+static int hit_by_nobj(struct liero_game *g, const struct liero_nobj *o, int *off)
+{
+    int t = o->type & 0x7f, w;
+    for (w = 0; w < LIERO_WORMS; w++) {
+        struct liero_worm *hit = &g->settled.worm[w];
+        int k, n;
+        if (!liero_on_worm(g, w, hi(o->x), hi(o->y))) /* (the distance, N_DISTANCE, is 0 for those rebuilt) */
+            continue;
+        hit->vx += hundredths(tbyte(g, N_BLOW, t), o->vx);
+        hit->vy += hundredths(tbyte(g, N_BLOW, t), o->vy);
+        hit->health -= tbyte(g, N_HARM, t);
+        n = tbyte(g, N_BLOOD, t) * g->settings.blood / 100;
+        for (k = 1; k <= n; k++) {
+            int angle = (int)rnd(g, 0x80);
+            make_nobj(g, 7, 0, hi(o->x), hi(o->y), o->vx / 3, o->vy / 3, angle);
+        }
+        *off = tbyte(g, N_HIT_EXPLODES, t) == 1;
+        if (tbyte(g, N_HIT_GOES, t) == 1 && !*off)
+            return 1;
+    }
+    return 0;
+}
+
 /* 0x54a9: a light object moves: by its speed, bouncing if it bounces, falling if the ground is not in the way ahead of
-   it, stopped (and gone, for most) if it is. */
+   it, stopped (and gone, for most) if it is. One that goes (stopped, or its time run out) may leave a puff. */
 static void move_nobj(struct liero_game *g, struct liero_nobj *o)
 {
     int t = o->type & 0x7f, remove = 0, bounced = 0, frames;
@@ -422,8 +462,15 @@ static void move_nobj(struct liero_game *g, struct liero_nobj *o)
         if (o->timer < 0)
             remove = 1;
     }
-    if (remove)
+    if (!remove && tbyte(g, N_HARM, t) > 0 && hit_by_nobj(g, o, &remove)) {
         o->type = 0;
+        return;
+    }
+    if (remove) { /* (0x6d5's dent and 0x6ed's splinters, none for those rebuilt, are not) */
+        if (tbyte(g, N_EXPLOSION, t) > 0)
+            make_sobj(g, tbyte(g, N_EXPLOSION, t) | (o->type & 0x80), (int)hi(o->x), (int)hi(o->y));
+        o->type = 0;
+    }
 }
 
 /* ---- puffs ---- */
@@ -669,8 +716,19 @@ static int move_bullet(struct liero_game *g, struct liero_bullet *b)
         }
     }
     if (explode) {
+        int k, owner = b->owner ? 0x80 : 0;
         if (tbyte(g, DS_EXPLOSION, type) > 0)
-            make_sobj(g, tbyte(g, DS_EXPLOSION, type) | (b->owner ? 0x80 : 0), (int)ox, (int)oy);
+            make_sobj(g, tbyte(g, DS_EXPLOSION, type) | owner, (int)ox, (int)oy);
+        for (k = 0; k < tbyte(g, DS_SPLINTERS, type); k++) { /* 0x6f56 */
+            int kind = tbyte(g, DS_SPLINTER, type) | owner;
+            int colour = tbyte(g, DS_SPLINTER_COLOUR, type) - (int)rnd(g, 2);
+            if (tbyte(g, DS_SPLINTER_PLAIN, type) == 0) {
+                int angle = (int)rnd(g, 0x80);
+                make_nobj(g, kind, colour, ox, oy, 0, 0, angle);
+            } else {
+                make_nobj(g, kind, colour, ox, oy, b->vx, b->vy, -1);
+            }
+        }
         return 0;
     }
     return 1;
@@ -720,14 +778,23 @@ void liero_fire_objects(struct liero_game *g, int frame)
     }
     /* the bullets, in the order of their slots */
     memcpy(f->bdrawn, f->bullet, sizeof(f->bullet));
-    for (i = 0; i < LIERO_BULLETS; i++)
-        if (f->bullet[i].type != 0 && !move_bullet(g, &f->bullet[i]))
-            f->bullet[i].type = 0;
-    /* the light objects (some were made by the bullets just moved) */
-    memcpy(f->ndrawn, f->nobj, sizeof(f->nobj));
-    for (i = 0; i < LIERO_NOBJECTS; i++)
+    for (i = 0; i < LIERO_BULLETS; i++) {
+        struct liero_bullet *b = &f->bullet[i];
+        int moves = 0;
+        while (b->type != 0) { /* 0x723f: a bullet of the fast kind goes through its move again */
+            if (!move_bullet(g, b))
+                b->type = 0;
+            else if (tbyte(g, DS_PATH, b->type) != 4 || (++moves >= 8 && b->type != 29))
+                break;
+        }
+    }
+    /* the light objects (some were made by the bullets just moved); one made by the object before it, in a later slot,
+       is drawn and moved in the same frame */
+    for (i = 0; i < LIERO_NOBJECTS; i++) {
+        f->ndrawn[i] = f->nobj[i];
         if (f->nobj[i].type != 0)
             move_nobj(g, &f->nobj[i]);
+    }
     for (i = 0; i < LIERO_WORMS; i++) /* 0xbf09: a shake dies down by 4000 a frame (in 65536ths) */
         if (hi(f->shake[i]) > 0)
             f->shake[i] = wrap(f->shake[i] - 4000);
