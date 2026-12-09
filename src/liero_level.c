@@ -412,11 +412,24 @@ static unsigned long ceil_steps(double steps)
    scripts with a whole black palette allow BLACK_AFTER within [4.658, 4.718); clock-idle-9's half-written frame, within
    that, fixes it to one colour, [4.70521, 4.70553), and the value was set from it. clock-arms-1's step 60, half written
    too (33 colours) and seen after, is drawn right by that value: the two frames together allow [4.70533, 4.70553).
-   That is about a hundred instructions, so on another clock the number of colours may still be off by one.
+   That is about a hundred instructions, so on another clock the number of colours may still be off by one. (With a third
+   frame, clock-chaingun-2's step 52 at 4 colours, the windows above no longer meet: the timer's interrupts, below, which
+   differ by clock, are what make them: BLACK_AFTER is then 4.7076, counted from the work with those added.)
    PICTURE_AFTER is within [3.419, 3.440): below by clock-game-11, above by clock-idle-4. */
-#define BLACK_AFTER 4.70537
+#define BLACK_AFTER 4.7076
 #define COLOUR_INSTRUCTIONS (67.0 + 4.0 * 29.0)
 #define PICTURE_AFTER 3.429
+
+/* The timer's interrupts, which the level's work above leaves out: DOS's clock interrupts the level 18.2 times a second
+   (TICK_MS), and each takes the machine some instructions of its own (the BIOS's handler, the end-of-interrupt written to
+   a port at 29, the return), so the black palette's write begins that much later for every tick the level lasted, which
+   is 13 to 16 of them on the references. That cost is DOS's, not LIERO.EXE's, so the references' frames bound it: with
+   it the three frames that caught the write half done (clock-idle-9's step 65 at colour 213, clock-arms-1's step 60 at
+   33, clock-chaingun-2's step 52 at 4) and every other clock's black palette and picture agree for IRQ_INSTRUCTIONS
+   from 25 to 135 (BLACK_AFTER then from 4.7063 to 4.7089, rising with it); the middle of that is taken, 80 (BLACK_AFTER
+   4.7076 goes with it), where the most values of BLACK_AFTER fit. Without it, a colour's 183 instructions allow no
+   BLACK_AFTER at all that draws all three. */
+#define IRQ_INSTRUCTIONS 80.0
 
 /* The level routine ends with a Randomize of its own (LIERO.EXE 0x12d76), so what the game draws at random next
    (a worm's direction, then the shake of each worm's view, 0x75d6) depends on the clock when the level is done: the
@@ -470,8 +483,11 @@ static void level_timing(struct liero_game *g)
     double work = level_work(g), steps = work / STEP_INSTRUCTIONS, written;
     unsigned long picture = ceil_steps(steps - PICTURE_AFTER);
     weapons_timing(g);
-    g->black_steps = ceil_steps(steps - BLACK_AFTER);
-    written = ((double)g->black_steps - (steps - BLACK_AFTER)) * STEP_INSTRUCTIONS / COLOUR_INSTRUCTIONS + 1.0;
+    double begins = steps - BLACK_AFTER; /* the write begins this many steps after the level, the interrupts not counted */
+    long ticks = (long)((LEVEL_BEGINS_MS + begins * STEP_MS) / TICK_MS) - (long)TICKS_AT_LEVEL;
+    begins += (double)ticks * IRQ_INSTRUCTIONS / STEP_INSTRUCTIONS;
+    g->black_steps = ceil_steps(begins);
+    written = ((double)g->black_steps - begins) * STEP_INSTRUCTIONS / COLOUR_INSTRUCTIONS + 1.0;
     g->black_written = written < 256.0 ? (unsigned)written : 256u;
     /* the menu's picture and fade come this many steps after the black palette's first one */
     g->menu_lag = picture > g->black_steps + 1 ? picture - g->black_steps - 1 : 0;
