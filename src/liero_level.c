@@ -457,25 +457,50 @@ static void shake_views(struct liero_game *g, double work)
 /* The game's first pass over the level when NEW GAME is chosen (LIERO.EXE 0xb6cd), shading again, takes the screen's time
    before the weapon screen: 5,391,765 instructions and 31 more for each of the cells (x 0..500, y 3..349) of the dark
    colours, which it looks at twice. (Found by running it in an interpreter on six clocks: all six totals are that.)
-   The palette goes black ZERO_AFTER steps before it is done, rounded up, counted from the end of the menu's fade-out, and the
-   weapon screen's picture comes PICTURE_AFTER steps after, rounded up: measured on the references, six clocks (the hidden
-   script included) fit ZERO_AFTER within [0.7186, 0.7956); with the ninth clock (picture a step earlier than 0.594 gave)
-   PICTURE_AFTER is within (0.4463, 0.522]. */
+   The palette goes black ZERO_AFTER steps before it is done, rounded up, counted from the end of the menu's fade-out:
+   measured on the references (the clocks allow ZERO_AFTER within [0.7545, 0.7922)).
+
+   The weapon screen's picture is what the original then draws (0xbdd9, 0xaa0a), and it is seen a step later than a palette
+   written at the same moment: a frame's pixels are read while it is scanned out, before its palette is taken. So the
+   picture comes at the black palette's time, plus the drawing, plus a step, rounded up. The drawing, counted by hand from
+   LIERO.EXE in instructions, to about 5,000: the weapons chosen (2,100); the game's own frame drawn into the buffer
+   (0x75d6, 82,000: the buffer cleared 16,000, the two views copied 27,200, the two worms' status 18,000, the walk over
+   700 and twice 600 objects, none live, 19,000); the views copied to the screen (12,500); the title and "Level: Random"
+   with the title's bar (16,500); and each worm's name (name_cost: random, so it differs by clock). With ZERO_AFTER the
+   references allow 116,000 to 128,000 for the drawing. */
 #define SHADE_PASS_BASE 5391765.0
 #define SHADE_PASS_DARK 31.0
 #define ZERO_AFTER 0.757
-#define PICTURE_AFTER_PASS 0.484
+#define WEAPONS_DRAW 113100.0
+
+/* What a worm's name costs the weapon screen, in instructions, as a line of its lists does (liero_weapons.c): its width
+   taken (0x120a3), the bar behind it (0x11118) and each letter drawn (0x11779). */
+static double name_cost(const struct liero_game *g, const unsigned char *name)
+{
+    long cost = 29 + 36 + 29 + 7 * 3; /* the three calls, the width being 3 more than the letters' */
+    int i, p;
+    for (i = 0; i < LIERO_NAME_MAX && name[i]; i++) {
+        const unsigned char *letter = g->ds + LIERO_DS_FONT + 64 * ((name[i] - 2) & 255);
+        cost += 19 + 444 + 7 * letter[63];
+        for (p = 0; p < 7 * 8; p++)
+            cost += letter[p] != 0;
+    }
+    return (double)cost;
+}
 
 static void weapons_timing(struct liero_game *g)
 {
-    double pass = SHADE_PASS_BASE;
-    int x, y;
+    double pass = SHADE_PASS_BASE, black, draw = WEAPONS_DRAW;
+    int x, y, worm;
     for (y = 3; y < H; y++)
         for (x = 0; x <= 500; x++)
             if (in_set(g, LIERO_SET_DARK, g->level[y * W + x]))
                 pass += SHADE_PASS_DARK;
-    g->weapons_zero = ceil_steps(pass / STEP_INSTRUCTIONS - ZERO_AFTER);
-    g->weapons_picture = ceil_steps(pass / STEP_INSTRUCTIONS + PICTURE_AFTER_PASS);
+    for (worm = 0; worm < LIERO_WORMS; worm++)
+        draw += name_cost(g, g->names[worm]);
+    black = pass / STEP_INSTRUCTIONS - ZERO_AFTER;
+    g->weapons_zero = ceil_steps(black);
+    g->weapons_picture = ceil_steps(black + draw / STEP_INSTRUCTIONS) + 1;
 }
 
 static void level_timing(struct liero_game *g)
