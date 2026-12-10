@@ -79,10 +79,18 @@ static int memory(const struct liero_game *g, long address)
    the table are taken for pointers. What follows is inferred, from rows -2 and -1 reading alike at every clock: the
    table starts 8 bytes into its paragraph, so those two rows take the end of the block allocated before it, zeros, and
    read memory from address 0; row -3 then wraps round the segment, 65,524 bytes past the table's start, which is a
-   cell of the level itself (row 127, column 116), and reads wherever those four cells point. */
+   cell of the level itself (row 127, column 116), and reads wherever those four cells point.
+   A column left of the level (an explosion's debris reads them, 0x14906, and no test stops it) is read the same way, as
+   an offset from the row's own pointer: the level starts right after the table, 1,408 bytes into the paragraph, so a
+   row's pointer is at offset 0 for an even row and 8 for an odd one (504 bytes a row), and the offset is 16 bits: a cell
+   left of an odd row is the end of the row before (as flat), and a cell left of an even row wraps round the segment, 65,536
+   cells on, to the level's cell there or, past its end, to memory that reads 0. (The rifle's explosions at the level's
+   left edge, clock-change-5, show it: their debris draws on those cells, and nothing else fits every step.) */
 static int cell(const struct liero_game *g, long x, long y)
 {
     long i = y * W + x;
+    if (x < 0 && y >= 0 && !(y & 1))
+        i += 65536;
     if (y == -1 || y == -2)
         return memory(g, x & 0xffff);
     if (y == -3) {
