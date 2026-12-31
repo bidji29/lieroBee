@@ -144,12 +144,10 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
                 memcpy(pixels, game->made, LIERO_PIXELS);
         } else if (gs >= LIERO_SETTLES_AT) {
             unsigned long frame = gs - game->late - LIERO_SETTLES_AT + 1;
-            /* The worms read the keys just before those of the next step come in: a frame that starts late, after an
-               explosion's flash wrote the palette, finds these. (Measured on clock-cycle-1's step 916 alone, where the
-               flash ends and the palette is written twice; that one writing is enough is supposed.) */
-            unsigned long lag = game->settled.fire.palette_work > 0 ? LIERO_KEY_LAG - 1 : LIERO_KEY_LAG;
             memcpy(game->made, pixels, LIERO_PIXELS);
-            liero_settled_frame(game, frame, game->keys_past[(gs + LIERO_KEY_LAG - lag) % LIERO_KEY_LAG]);
+            /* The worms read the keys of LIERO_KEY_LAG steps ago, or those of the step after (LIERO_WORK_KEYS). */
+            liero_settled_frame(game, frame, game->keys_past[gs % LIERO_KEY_LAG],
+                                game->keys_past[(gs + 1) % LIERO_KEY_LAG]);
             /* The drawing reads the table of keys again (0x999b), later in the frame than the worms' moves, and finds
                there the keys of the step after theirs: measured on the references, as LIERO_KEY_LAG is. */
             liero_draw_settled(game, game->made, frame, game->keys_past[(gs + LIERO_KEY_LAG - 1) % LIERO_KEY_LAG]);

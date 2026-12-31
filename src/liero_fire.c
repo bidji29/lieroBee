@@ -110,6 +110,8 @@
 #define D_FILL 0x1373        /* the first of the pictures that fill it */
 #define D_FILLS 0x137d       /* and how many */
 #define D_MODE 0x1387        /* bit 0: the second way of filling */
+#define DIG_DENT 8           /* a worm that digs: the kind whose mask (0x1371) and number of pictures (0x1385) it takes, */
+#define DIG_FILL 3           /* and the kind whose first picture (0x1376) */
 
 /* The bonuses'. */
 #define DS_BONUS_PUFF 0x135f /* byte, for each kind of bonus: the puff it goes with when its time is out */
@@ -154,6 +156,9 @@
 #define T_DENT_CELL 23       /* 0x11ac4: a cell of a dent, */
 #define T_DENT_FILLED 46     /* one that may be filled, */
 #define T_DENT_EDGE 60       /* one of its edge */
+#define T_DIG 135            /* 0x4058: a worm digs, what follows apart: */
+#define T_DIG_COLUMN 13      /* a column of the cells that may throw dirt, */
+#define T_DIG_CELL 39        /* a cell of it */
 
 static void spend(struct liero_game *g, long instructions)
 {
@@ -756,6 +761,41 @@ void liero_take_bonuses(struct liero_game *g, int worm)
             b->kind = 0;
             make_sobj(g, BONUS_BLOWS_UP, b->x, (int)by);
         }
+    }
+}
+
+/* 0x4092..0x4552: a worm digs, with left and right both held, once for each time they are: two bites are taken from the
+   ground, at twice its aim from its place and at twice that. Before the first, one in three of the cells of dirt round it
+   throws a light object of its own colour, column by column. Each bite is a dent whose mask is that of the dents' kind 8 and
+   whose fill is drawn from as many pictures as the kind 8 has, from the first one of the kind 3; then the cells round it are
+   shaded again (the original has that code twice more here, the same as shade's). This comes before the frame is drawn,
+   so it shows at once. */
+void liero_dig(struct liero_game *g, int worm)
+{
+    const struct liero_worm *w = &g->settled.worm[worm];
+    int angle = (int)(w->aim / CELL), bite, dx, dy;
+    spend(g, T_DIG);
+    for (bite = 1; bite <= 2; bite++) {
+        int x = (int)hi(w->x + 2 * bite * liero_aim_part(g, angle, 0));
+        int y = (int)hi(w->y + 2 * bite * liero_aim_part(g, angle, 1));
+        int fill;
+        for (dx = -4; bite == 1 && dx <= 4; dx++) {
+            spend(g, T_DIG_COLUMN + 9 * T_DIG_CELL);
+            for (dy = -4; dy <= 4; dy++) {
+                int c = liero_cell(g, x + dx, y + dy);
+                if (!in_set(g, LIERO_SET_ANY_DIRT, c))
+                    continue;
+                spend(g, T_DIRT);
+                if (rnd(g, 3) == 0) {
+                    int angle_thrown = (int)rnd(g, 0x80);
+                    spend(g, T_THROWN);
+                    make_nobj(g, 3, c, x + dx, y + dy, 0, 0, angle_thrown);
+                }
+            }
+        }
+        fill = tbyte(g, D_FILL, DIG_FILL) + (int)rnd(g, (unsigned)tbyte(g, D_FILLS, DIG_DENT));
+        dent(g, x - 7, y - 7, tbyte(g, D_MASK, DIG_DENT), fill);
+        shade(g, x, y, 10);
     }
 }
 

@@ -270,8 +270,9 @@ void liero_settle(struct liero_game *g)
 
 /* A frame of the settled game (the first is 1), before it is drawn: the bonus chance (the first frame's is drawn above),
    then each worm in turn: on the frame after its viewport got to it, its hole is cut and it is there (0x4a57..0x4c41);
-   from the next it moves under its keys. */
-void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsigned char keys[LIERO_KEYS])
+   from the next it moves under its keys, those of the step after when what came before took long. */
+void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsigned char keys[LIERO_KEYS],
+                         const unsigned char next[LIERO_KEYS])
 {
     struct liero_settled *s = &g->settled;
     int worm, f = (int)frame;
@@ -289,7 +290,7 @@ void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsign
                 shade_round(g, s->x[worm], s->y[worm]);
             s->worm[worm].alive = 1;
         } else if (f > s->shown[worm])
-            liero_walk(g, worm, keys);
+            liero_walk(g, worm, s->fire.palette_work + s->fire.work >= LIERO_WORK_KEYS ? next : keys);
     liero_fire_objects(g, f);
 }
 

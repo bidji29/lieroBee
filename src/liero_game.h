@@ -135,6 +135,10 @@ struct liero_choice {
 #define LIERO_WORK_FRAME 185000L /* those of a frame where nothing is fired */
 #define LIERO_WORK_SIGHT 70      /* a cell of a weapon's sight drawn in a viewport (0x10c87), */
 #define LIERO_WORK_LOOK 125      /* and one looked at for where it ends (0x3d38) */
+/* The worms read the keys just before those of the next step come in: one whose turn comes this much later than most often
+   finds these, after an explosion's flash wrote the palette (clock-cycle-1's step 916, where it is written twice; that one
+   writing is enough is supposed) or after the worm before it dug (clock-rope-1's step 759). */
+#define LIERO_WORK_KEYS 20000L
 
 /* A worm as it moves: its place and speed in 65536ths of a cell, its aim in 65536ths of a 128th of a turn. */
 struct liero_worm {
@@ -143,6 +147,7 @@ struct liero_worm {
     int right;   /* it faces right */
     int walking; /* a direction is held */
     int jump_ready; /* the jump key has been let go since the last jump */
+    int dig_ready;  /* left or right has been let go since the last dig (+0x9e) */
     int alive;      /* its hole is cut: it is there */
     int sprite;     /* the 16 x 16 sprite it was last drawn with */
     long sight_x, sight_y; /* the cell its sight ends on, 0, 0 until it has looked */
@@ -297,6 +302,8 @@ void liero_fire_init(struct liero_game *game);
 void liero_fire_worm(struct liero_game *game, int worm, int fire, int change);
 /* liero_fire.c: the change key (called from liero_walk, after the sight): the directions it takes are cleared. */
 void liero_fire_change(struct liero_game *game, int worm, int change, int *left, int *right);
+/* liero_fire.c: a worm takes two bites out of the ground where it aims (called from liero_walk). */
+void liero_dig(struct liero_game *game, int worm);
 void liero_fire_objects(struct liero_game *game, int frame);
 /* liero_fire.c: a worm takes the bonuses it is on (called from liero_walk), and an animated object is made at (x, y). */
 void liero_take_bonuses(struct liero_game *game, int worm);
@@ -350,7 +357,9 @@ void liero_game_flash(struct liero_game *game, unsigned long gs); /* a frame is 
 void liero_cut_hole(struct liero_game *game, int x, int y, unsigned texture);
 /* liero_settle.c: the worms put, the holes cut (at the game's start), a frame once settled, and its screen. */
 void liero_settle(struct liero_game *game);
-void liero_settled_frame(struct liero_game *game, unsigned long frame, const unsigned char keys[LIERO_KEYS]);
+/* `next` are the keys of the step after `keys`: a worm finds them when its turn comes late (LIERO_WORK_KEYS). */
+void liero_settled_frame(struct liero_game *game, unsigned long frame, const unsigned char keys[LIERO_KEYS],
+                         const unsigned char next[LIERO_KEYS]);
 /* `keys` are those in the original's table by the time it draws: a step newer than those the worms moved under. */
 void liero_draw_settled(struct liero_game *game, unsigned char pixels[LIERO_PIXELS], unsigned long frame,
                         const unsigned char keys[LIERO_KEYS]);

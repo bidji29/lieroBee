@@ -1,9 +1,9 @@
 /* A worm under its player's keys, a frame at a time, as LIERO.EXE's worm routine (file offset 0x285c) does it and in its
    order, as far as walking and jumping go: the cells round the place it is moving to are counted, a wall of one cell is
    stepped up or down, the aim turns, the jump key is read, then friction, walls, gravity and the move, the sight of the
-   weapon held, and last the keys left and right, which walk or, with the change key down, change the weapon held. So a
-   jump moves the worm on its own frame, and a direction on the next one.
-   Not done here: the rope, firing, changing weapon and a bonus picked up (liero_fire.c), digging, damage. */
+   weapon held, and last the keys left and right, which walk, dig when both are held or, with the change key down, change
+   the weapon held. So a jump moves the worm on its own frame, and a direction on the next one.
+   Not done here: the rope, firing, changing weapon, a bonus picked up and the bites of a dig (liero_fire.c), damage. */
 
 #include "liero_game.h"
 
@@ -253,6 +253,13 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
         if (w->vx < WALK_RIGHT_TOP)
             w->vx += WALK;
         face(w, 1);
+    }
+    if (left && right) { /* 0x4058: both dig, once for each time they are pressed together */
+        if (w->dig_ready)
+            liero_dig(g, worm);
+        w->dig_ready = 0;
+    } else {
+        w->dig_ready = 1;
     }
     if (!left && !right)
         w->walking = 0;
