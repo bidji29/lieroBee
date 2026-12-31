@@ -805,6 +805,16 @@ void liero_dig(struct liero_game *g, int worm)
     }
 }
 
+/* 0x458c..0x4632: a worm with less than a quarter of its full health bleeds, whatever its keys: once in its health and six
+   more draws, so the more often the worse it is, a drop leaves its own cell with its own speed. (With the sound on, two
+   more draws may choose a cry: see make_sobj.) */
+void liero_bleed(struct liero_game *g, int worm)
+{
+    const struct liero_worm *w = &g->settled.worm[worm];
+    if (w->health < g->settings.health[worm] >> 2 && rnd(g, (unsigned)(w->health + 6) & 0xffff) == 0)
+        make_nobj(g, 7, 0, hi(w->x), hi(w->y), w->vx, w->vy, -1);
+}
+
 /* Whether a type of bullet is drawn as a picture (see the top of this file for the kind 2). */
 static int has_picture(const struct liero_game *g, int type)
 {

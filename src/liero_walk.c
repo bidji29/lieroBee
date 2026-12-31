@@ -2,8 +2,8 @@
    order, as far as walking and jumping go: the cells round the place it is moving to are counted, a wall of one cell is
    stepped up or down, the aim turns, the rope (liero_rope.c) and jump keys are read, then friction, walls, gravity and the move, the sight of the
    weapon held, and last the keys left and right, which walk, dig when both are held or, with the change key down, change
-   the weapon held. So a jump moves the worm on its own frame, and a direction on the next one.
-   Not done here: firing, changing weapon, a bonus picked up and the bites of a dig (liero_fire.c), damage. */
+   the weapon held; a badly hurt worm then bleeds. So a jump moves the worm on its own frame, and a direction on the next one.
+   Not done here: firing, changing weapon, a bonus picked up, the bites of a dig and the bleeding (liero_fire.c), damage. */
 
 #include "liero_game.h"
 
@@ -247,6 +247,7 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
     liero_fire_change(g, worm, held(keys, k[KEY_CHANGE]), &left, &right);
     if (held(keys, k[KEY_CHANGE])) {
         w->walking = 0;
+        liero_bleed(g, worm);
         return;
     }
     if (left && !right) {
@@ -268,4 +269,5 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
     }
     if (!left && !right)
         w->walking = 0;
+    liero_bleed(g, worm);
 }

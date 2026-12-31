@@ -314,6 +314,8 @@ void liero_fire_worm(struct liero_game *game, int worm, int fire, int change);
 void liero_fire_change(struct liero_game *game, int worm, int change, int *left, int *right);
 /* liero_fire.c: a worm takes two bites out of the ground where it aims (called from liero_walk). */
 void liero_dig(struct liero_game *game, int worm);
+/* liero_fire.c: a badly hurt worm loses a drop of blood now and then (called last from liero_walk). */
+void liero_bleed(struct liero_game *game, int worm);
 /* liero_fire.c: a cell of dirt of this colour thrown from (x, y), at an angle drawn at random. */
 void liero_throw_dirt(struct liero_game *game, int colour, long x, long y);
 /* liero_rope.c: the rope under its worm's keys (called from liero_walk; returns whether the jump key is seen), the two ropes
