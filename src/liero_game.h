@@ -21,6 +21,7 @@
 #define LIERO_WEAPON_STATES 41 /* by weapon type, 1..40 */
 #define LIERO_NAME_MAX 21
 #define LIERO_MENU_ITEMS 3 /* NEW GAME, OPTIONS, QUIT TO OS */
+#define LIERO_IMAGE_MAX 131072 /* room for LIERO.EXE's image in memory: 129,856 bytes */
 
 /* Places in LIERO.EXE's data segment that more than one file reads. */
 #define LIERO_DS_FONT 0x19a6    /* the text font: 64 bytes a character (7 rows of 8 pixels, then the width at 63) */
@@ -263,6 +264,7 @@ struct liero_game {
     long long start_time; /* the PC's clock when DOS started */
     struct liero_file exe, chr;
     const unsigned char *ds; /* LIERO.EXE's data segment */
+    unsigned char moved[LIERO_IMAGE_MAX / 8]; /* a bit for each byte of its image that DOS changes when it loads it */
     struct liero_settings settings;
     struct liero_tables tables;
     struct liero_vga vga;
@@ -304,6 +306,7 @@ struct liero_game {
 
 /* liero_settle.c: a cell of the level as the original reads it, the rows above its top and below its bottom included. */
 int liero_cell(const struct liero_game *game, long x, long y);
+void liero_mark_moved(struct liero_game *game); /* once, before any liero_cell */
 
 /* liero_walk.c: a frame of a worm under its player's keys, and where its aim's ring is drawn from. */
 void liero_walk(struct liero_game *game, int worm, const unsigned char keys[LIERO_KEYS]);

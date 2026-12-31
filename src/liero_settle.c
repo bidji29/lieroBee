@@ -48,6 +48,19 @@ static unsigned word_at(const unsigned char *p)
     return (unsigned)(p[0] | p[1] << 8);
 }
 
+/* Which bytes of LIERO.EXE's image DOS changes as it loads it (its segment words), a bit each, so that memory below
+   looks through the list of them for those alone. */
+void liero_mark_moved(struct liero_game *g)
+{
+    const unsigned char *exe = g->exe.data;
+    long relocations = word_at(exe + 6), table = word_at(exe + 0x18), i, k;
+    for (i = 0; i < relocations && table + 4 * i + 4 <= (long)g->exe.size; i++) {
+        long r = (long)word_at(exe + table + 4 * i + 2) * 16 + word_at(exe + table + 4 * i);
+        for (k = r; k <= r + 1 && k < LIERO_IMAGE_MAX; k++)
+            g->moved[k >> 3] |= (unsigned char)(1 << (k & 7));
+    }
+}
+
 /* A byte of the machine's memory below the heap, where the rows above the level land. Only part of this is known:
    - the first kilobyte, the table of vectors: that its first two bytes of every four read as dirt is read off the
      references' shadows (three clocks). The 0 and 0xf0 given for the other two are an assumption (a vector into the
@@ -68,6 +81,8 @@ static int memory(const struct liero_game *g, long address)
     if (at < 0 || header + at >= (long)g->exe.size)
         return 0;
     byte = exe[header + at];
+    if (at < LIERO_IMAGE_MAX && !(g->moved[at >> 3] >> (at & 7) & 1))
+        return byte;
     relocations = word_at(exe + 6);
     table = word_at(exe + 0x18);
     for (i = 0; i < relocations && table + 4 * i + 4 <= (long)g->exe.size; i++) {
@@ -80,8 +95,8 @@ static int memory(const struct liero_game *g, long address)
     return byte;
 }
 
-/* A cell as the original reads it: rows one after the other, and outside the level 0, but for the three rows above its
-   top and those below its bottom. Liero finds a row through a table of far pointers (allocated just before the rows:
+/* A cell as the original reads it: rows one after the other, and outside the level 0, but for the rows above its top and
+   those below its bottom. Liero finds a row through a table of far pointers (allocated just before the rows:
    LIERO.EXE 0x10190), and neither its shading (0x4ab1) nor its test of a bonus's place (0x20d1) checks the row, so
    above row 0 the words before the table are taken for pointers. What follows is inferred, from rows -2 and -1 reading alike at every clock: the
    table starts 8 bytes into its paragraph, so those two rows take the end of the block allocated before it, zeros, and
@@ -110,8 +125,8 @@ static int cell(const struct liero_game *g, long x, long y)
         i += 65536;
     if (y == -1 || y == -2)
         return memory(g, x & 0xffff);
-    if (y == -3)
-        return through_cells(g, ROW_MINUS_3, x);
+    if (y <= -3 && y > -H) /* row -4's pointer is the four cells before row -3's, and so on up */
+        return through_cells(g, ROW_MINUS_3 + 4 * (y + 3), x);
     if (y >= H && y < H + W / 4) /* the pointers the level's first row makes; further down is taken as 0 */
         return through_cells(g, 4 * (y - H), x);
     return i < 0 || i >= LIERO_LEVEL_CELLS ? 0 : g->level[i];
