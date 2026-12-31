@@ -3,8 +3,10 @@
    puff and the debris of a bullet that hits the ground (0x135b4), and the dent in the ground. Each kind of weapon and of
    object has its numbers in LIERO.EXE's data segment, one table for each, a byte or a word for each kind. A worm carries
    five weapons, each with its own shots, delay and loading, and holds one (the change key and left or right: 0x3e01).
-   Only bullets drawn as a pixel are rebuilt, of the plain kind (it flies on, falls, and stops on dirt or on a worm) and
-   of the fast kind (the rifle's: the same, several times a frame), with the splinters they leave.
+   Bullets are drawn as a pixel or as a small picture. Those rebuilt are of the plain kind (it flies on, falls, bounces or
+   stops on dirt or on a worm), of the kind whose picture is turned the way it was shot (the LARPA's), and of the fast kind
+   (the rifle's: the plain one, several times a frame), with the trail and the splinters they leave. The two kinds that
+   gather speed as they fly (DS_PATH 2, which its player steers, and 3) are not: they fly on as a pixel.
 
    The frame's order (0xbed8): the worms (this file's liero_fire_worm, from liero_walk), then the objects, in the loops of
    0x75d6: the bonuses, the puffs, the bullets, the light objects, each drawn where it is and then moved, in the order of its slots. */
@@ -45,7 +47,16 @@
 #define DS_BLOOD 0x10dd      /* byte: the specks of blood a hit draws, at 100 percent blood */
 #define DS_COLOUR 0x11cd     /* byte: a pixel bullet's colour (less a draw of 2) */
 #define DS_FRAME 0x1104      /* word: the first picture of a bullet drawn as a sprite (-1: a pixel) */
-#define DS_PATH 0x11a5       /* byte: how a bullet goes; 4: up to eight moves a frame (type 29: until it stops) */
+#define DS_PATH 0x11a5       /* byte: how a bullet goes; 1: its picture is turned the way it is shot; 4: up to eight moves
+                                a frame (type 29: until it stops) */
+#define DS_FRAMES 0x1155     /* byte: the last picture's number from the first, for one that turns as it flies */
+#define DS_TURNS_BOTH 0x117d /* byte: 0: always on to the next; otherwise the way it flies, from a picture drawn at random */
+#define DS_DRAG 0xd1c        /* word: percent of its speed a bullet keeps each frame */
+#define DS_TRAIL_PUFF 0x1295 /* byte: the puff a bullet leaves behind as it flies (0: none), */
+#define DS_TRAIL_PUFF_PERIOD 0x12bd /* byte: one every this many frames */
+#define DS_TRAIL 0x130d      /* byte: the light object it leaves behind (0: none), */
+#define DS_TRAIL_PERIOD 0x1335 /* byte: one every this many frames, */
+#define DS_TRAIL_PLAIN 0x12e5  /* byte: 1: with a third of its speed; otherwise along an angle of its own too */
 #define DS_SPLINTERS 0x11f5  /* byte: light objects thrown by a bullet that goes off */
 #define DS_SPLINTER 0x1245   /* byte: their kind */
 #define DS_SPLINTER_COLOUR 0x121d /* byte: their colour (less a draw of 2) */
@@ -83,7 +94,8 @@
 #define S_NO_SHADOW 0x1427   /* byte */
 #define S_BLOW 0x13f0        /* dword: how hard an explosion pushes, for each cell nearer */
 #define S_SHAKE 0x1435      /* byte: how far an explosion shakes the viewports it is in */
-#define S_DENT 0x1451        /* byte: the dent it makes in the ground (0: none) */
+#define S_FLASH 0x1443       /* byte: how white it makes the palette, in 32nds, one less each frame (0xa33b) */
+#define S_DENT 0x1451       /* byte: the dent it makes in the ground (0: none) */
 #define D_MASK 0x1369        /* the dents': byte, the 16 x 16 picture that says where */
 #define D_FILL 0x1373        /* the first of the pictures that fill it */
 #define D_FILLS 0x137d       /* and how many */
@@ -108,6 +120,7 @@
 #define T_PIXEL 24           /* 0x11158, 0x111da: a pixel written in a viewport */
 #define T_BULLET 420         /* 0x60d4: a bullet moved once */
 #define T_BULLET_DRAWN 100   /* 0x8cb6 */
+#define T_BULLET_PICTURE 80  /* and as a picture, its pixels apart */
 #define T_CONE 8000          /* 0x10716: the fire cone, in the two viewports */
 #define T_SPECK 220          /* 0xa0b3, 0x73a6 */
 #define T_SPECK_MADE 60      /* 0x2351 */
@@ -464,7 +477,7 @@ static int hit_by_nobj(struct liero_game *g, const struct liero_nobj *o, int *of
     for (w = 0; w < LIERO_WORMS; w++) {
         struct liero_worm *hit = &g->settled.worm[w];
         int k, n;
-        if (!liero_on_worm(g, w, hi(o->x), hi(o->y))) /* (the distance, N_DISTANCE, is 0 for those rebuilt) */
+        if (!liero_on_worm(g, w, tbyte(g, N_DISTANCE, t), hi(o->x), hi(o->y)))
             continue;
         hit->vx += hundredths(tbyte(g, N_BLOW, t), o->vx);
         hit->vy += hundredths(tbyte(g, N_BLOW, t), o->vy);
@@ -576,6 +589,8 @@ static void make_sobj(struct liero_game *g, int type, int x, int y)
         if (x > f->view_x[i] && f->view_x[i] + 0x9e > x && y > f->view_y[i] && f->view_y[i] + 0x9e > y &&
             tbyte(g, S_SHAKE, t) > hi(f->shake[i]))
             f->shake[i] = with_hi(f->shake[i], tbyte(g, S_SHAKE, t));
+    if (tbyte(g, S_FLASH, t) > f->flash) /* 0x1373c: and, in view or not, the palette's flash, which only goes up too */
+        f->flash = tbyte(g, S_FLASH, t);
     s->type = type;
     s->x = x - 8;
     s->y = y - 8;
@@ -692,6 +707,39 @@ void liero_take_bonuses(struct liero_game *g, int worm)
     }
 }
 
+/* Whether a type of bullet is drawn as a picture (see the top of this file for the kinds 2 and 3). */
+static int has_picture(const struct liero_game *g, int type)
+{
+    int path = tbyte(g, DS_PATH, type);
+    return tword(g, DS_FRAME, type) >= 0 && path != 2 && path != 3;
+}
+
+/* 0x13448..0x13576: the picture, from its type's first, that a bullet starts with, or a pixel's colour. One turned the way
+   it is shot has thirteen, each for eight of the 128 angles. */
+static int first_picture(struct liero_game *g, int type, int angle)
+{
+    int frames = tbyte(g, DS_FRAMES, type);
+    if (!has_picture(g, type))
+        return tbyte(g, DS_COLOUR, type) - (int)rnd(g, 2);
+    if (tbyte(g, DS_PATH, type) == 1) {
+        angle = (angle - (angle > 0x40) - 12) / 8;
+        return angle < 0 ? 0 : angle > 12 ? 12 : angle;
+    }
+    if (tbyte(g, DS_PATH, type) == 0 && tbyte(g, DS_TURNS_BOTH, type) == 1)
+        return (int)rnd(g, frames > 0 ? (unsigned)frames + 1 : 2);
+    return 0;
+}
+
+/* The 7 x 7 picture a bullet is drawn with, NULL for a pixel. */
+static const unsigned char *bullet_picture(const struct liero_game *g, const struct liero_bullet *b)
+{
+    size_t at;
+    if (!has_picture(g, b->type))
+        return NULL;
+    at = SMALL_PICTURES + (size_t)(tword(g, DS_FRAME, b->type) + b->colour) * 49;
+    return g->chr.size >= at + 49 ? g->chr.data + at : NULL;
+}
+
 void liero_fire_worm(struct liero_game *g, int worm, int fire, int change)
 {
     struct liero_worm *w = &g->settled.worm[worm];
@@ -749,7 +797,7 @@ void liero_fire_worm(struct liero_game *g, int worm, int fire, int change)
                         (long)rnd(g, (unsigned)(2 * spread) & 0xffff);
                 b->vy = hundredths(speed, liero_aim_part(g, angle, 1)) + ey - spread +
                         (long)rnd(g, (unsigned)(2 * spread) & 0xffff);
-                b->colour = tbyte(g, DS_COLOUR, type) - (int)rnd(g, 2);
+                b->colour = first_picture(g, type, angle);
                 b->life = tword(g, DS_LIFE, type) - (long)rnd(g, (unsigned)tword(g, DS_LIFE_SPREAD, type) & 0xffff);
             }
         }
@@ -807,6 +855,54 @@ void liero_fire_change(struct liero_game *g, int worm, int change, int *left, in
 
 /* ---- bullets ---- */
 
+/* 0x6bb0..0x6c34: every eighth frame a bullet that flies on shows its next picture, or the one before if it goes left. */
+static void turn_bullet(const struct liero_game *g, struct liero_bullet *b)
+{
+    int frames = tbyte(g, DS_FRAMES, b->type);
+    if (frames == 0 || ((LIERO_SETTLES_AT + g->settled.fire.frame) & 7) != 0 || !has_picture(g, b->type))
+        return;
+    if (tbyte(g, DS_TURNS_BOTH, b->type) == 0 || b->vx > 0) {
+        if (++b->colour > frames)
+            b->colour = 0;
+    } else if (b->vx < 0) {
+        if (--b->colour < 0)
+            b->colour = frames;
+    }
+}
+
+/* 0x6479..0x6800: what a bullet does once it has moved, before the ground may stop it: it bounces off the ground or the
+   level's edge if it bounces, slows down if it does, and leaves its trail. */
+static void bounce_and_trail(struct liero_game *g, struct liero_bullet *b)
+{
+    int type = b->type, owner = b->owner ? 0x80 : 0, bounce = tbyte(g, DS_BOUNCE, type), drag = tword(g, DS_DRAG, type);
+    int count = (LIERO_SETTLES_AT + g->settled.fire.frame) & 0xffff;
+    int puff = tbyte(g, DS_TRAIL_PUFF, type), puff_period = tbyte(g, DS_TRAIL_PUFF_PERIOD, type);
+    int object = tbyte(g, DS_TRAIL, type), period = tbyte(g, DS_TRAIL_PERIOD, type);
+    if (bounce > 0) {
+        long nx = hi(b->x + b->vx), ny = hi(b->y + b->vy);
+        if (in_ground(g, nx, hi(b->y)) || nx < 0 || nx > 0x1f7) {
+            b->vx = -hundredths(bounce, b->vx);
+            if (bounce != 100)
+                b->vy = b->vy * 4 / 5;
+        }
+        if (in_ground(g, hi(b->x), ny) || ny > 0x15c || ny < 0) {
+            b->vy = -hundredths(bounce, b->vy);
+            if (bounce != 100)
+                b->vx = b->vx * 4 / 5;
+        }
+    }
+    if (drag != 100) {
+        b->vx = hundredths(drag, b->vx);
+        b->vy = hundredths(drag, b->vy);
+    }
+    if (puff > 0 && puff_period > 0 && count % puff_period == 0)
+        make_sobj(g, puff | owner, (int)hi(b->x), (int)hi(b->y));
+    if (object > 0 && period > 0 && count % period == 0) {
+        int angle = tbyte(g, DS_TRAIL_PLAIN, type) == 1 ? -1 : (int)rnd(g, 0x80);
+        make_nobj(g, object | owner, 0, hi(b->x), hi(b->y), b->vx / 3, b->vy / 3, angle);
+    }
+}
+
 /* 0x60d4: a bullet moves. It is drawn where it is before it moves (the frame's drawing does that, see
    liero_fire_objects), then it moves by its speed; the cell it would move into next is looked at: a bullet that would
    enter the ground, or leave the level, stops (and goes off, for most), otherwise it falls a little. Then a worm it is on
@@ -818,6 +914,7 @@ static int move_bullet(struct liero_game *g, struct liero_bullet *b)
     spend(g, T_BULLET);
     b->x = wrap(b->x + b->vx);
     b->y = wrap(b->y + b->vy);
+    bounce_and_trail(g, b);
     nx = hi(b->x + b->vx);
     ny = hi(b->y + b->vy);
     if (nx < 0)
@@ -835,8 +932,9 @@ static int move_bullet(struct liero_game *g, struct liero_bullet *b)
             else
                 b->vx = b->vy = 0;
         }
-    } else if (tword(g, DS_GRAVITY, type)) {
+    } else {
         b->vy = wrap(b->vy + tword(g, DS_GRAVITY, type));
+        turn_bullet(g, b);
     }
     if (tword(g, DS_LIFE, type) > 0) {
         b->life--;
@@ -846,7 +944,7 @@ static int move_bullet(struct liero_game *g, struct liero_bullet *b)
     ox = hi(b->x);
     oy = hi(b->y);
     for (w = 0; w < LIERO_WORMS; w++) {
-        if (liero_on_worm(g, w, ox, oy)) {
+        if (liero_on_worm(g, w, tbyte(g, DS_DISTANCE, type), ox, oy)) {
             struct liero_worm *hit = &g->settled.worm[w];
             hit->vx += hundredths(tbyte(g, DS_BLOW, type), b->vx);
             hit->vy += hundredths(tbyte(g, DS_BLOW, type), b->vy);
@@ -894,6 +992,7 @@ void liero_fire_objects(struct liero_game *g, int frame)
         f->pending[f->dirty[i]] = -1;
     f->dirtied = 0;
     f->frame = frame;
+    spend(g, f->palette_work);
     for (i = 0; i < LIERO_WORMS; i++)
         f->health_shown[i] = g->settled.worm[i].health;
     {
@@ -949,9 +1048,16 @@ void liero_fire_objects(struct liero_game *g, int frame)
     memcpy(f->bdrawn, f->bullet, sizeof(f->bullet));
     for (i = 0; i < LIERO_BULLETS; i++) {
         struct liero_bullet *b = &f->bullet[i];
+        const unsigned char *p = b->type != 0 ? bullet_picture(g, b) : NULL;
         int moves = 0;
         if (b->type != 0)
             spend(g, T_BULLET_DRAWN);
+        if (p) {
+            spend(g, T_BULLET_PICTURE);
+            spend_picture(g, p, 7, 7, 1, hi(b->x) - 3, hi(b->y) - 3);
+            if (g->settings.shadows && tbyte(g, DS_SHADOWED, b->type) == 1)
+                spend_picture(g, p, 7, 7, 1, hi(b->x) - 6, hi(b->y));
+        }
         while (b->type != 0) { /* 0x723f: a bullet of the fast kind goes through its move again */
             if (!move_bullet(g, b))
                 b->type = 0;
@@ -1002,6 +1108,19 @@ static void shadow_pixel(unsigned char *pixels, int view, long x, long y)
     }
 }
 
+/* A 7 x 7 picture round (cx, cy) of a viewport: first its shadow, if it has one, three left and three down of it. */
+static void put_picture(unsigned char *pixels, int view, const unsigned char *p, long cx, long cy, int shadow)
+{
+    int x, y;
+    for (y = 0; shadow && y < 7; y++)
+        for (x = 0; x < 7; x++)
+            if (p[x * 7 + y])
+                shadow_pixel(pixels, view, cx - 3 - 3 + x, cy + y);
+    for (y = 0; y < 7; y++)
+        for (x = 0; x < 7; x++)
+            put(pixels, view, cx - 3 + x, cy - 3 + y, p[x * 7 + y]);
+}
+
 void liero_fire_draw(const struct liero_game *g, unsigned char *pixels, int view, int vx, int vy)
 {
     const struct liero_fire *f = &g->settled.fire;
@@ -1029,8 +1148,14 @@ void liero_fire_draw(const struct liero_game *g, unsigned char *pixels, int view
     for (i = 0; i < LIERO_BULLETS; i++) {
         const struct liero_bullet *b = &f->bdrawn[i];
         long bx = hi(b->x) - vx, by = hi(b->y) - vy;
+        const unsigned char *p;
         if (b->type == 0)
             continue;
+        p = bullet_picture(g, b);
+        if (p) { /* 0x8d03 */
+            put_picture(pixels, view, p, bx, by, g->settings.shadows && tbyte(g, DS_SHADOWED, b->type) == 1);
+            continue;
+        }
         put(pixels, view, bx, by, b->colour);
         if (g->settings.shadows && tbyte(g, DS_SHADOWED, b->type) == 1)
             shadow_pixel(pixels, view, bx - 3, by + 3);
@@ -1046,14 +1171,7 @@ void liero_fire_draw(const struct liero_game *g, unsigned char *pixels, int view
             const unsigned char *p = g->chr.data + SMALL_PICTURES + (size_t)picture * 49;
             if (g->chr.size < SMALL_PICTURES + (size_t)(picture + 1) * 49)
                 continue;
-            if (g->settings.shadows)
-                for (y = 0; y < 7; y++)
-                    for (x = 0; x < 7; x++)
-                        if (p[x * 7 + y])
-                            shadow_pixel(pixels, view, ox - 3 - 3 + x, oy + y);
-            for (y = 0; y < 7; y++)
-                for (x = 0; x < 7; x++)
-                    put(pixels, view, ox - 3 + x, oy - 3 + y, p[x * 7 + y]);
+            put_picture(pixels, view, p, ox, oy, g->settings.shadows);
         } else if (o->cur > 1) {
             put(pixels, view, ox, oy, o->cur);
             if (g->settings.shadows)

@@ -130,19 +130,24 @@ static long wall(long speed, int after, int before)
     return speed;
 }
 
-/* 0x24e0: whether a cell is on a worm: on a pixel of the sprite it was drawn with whose colour is in the set at
-   ds:0x28, the sprite turned over when it faces left. */
-int liero_on_worm(const struct liero_game *g, int worm, long x, long y)
+/* 0x24e0: whether a cell is on a worm, or within `reach` cells of it each way: on a pixel of the sprite it was drawn with
+   whose colour is in the set at ds:0x28, the sprite turned over when it faces left. */
+int liero_on_worm(const struct liero_game *g, int worm, int reach, long x, long y)
 {
     const struct liero_worm *w = &g->settled.worm[worm];
-    long u = x - whole(w->x) + 7, v = y - whole(w->y) + 5;
-    int c;
+    long u0 = x - whole(w->x) + 7, v0 = y - whole(w->y) + 5, u, v;
     if (!w->right)
-        u = 14 - u;
-    if (!w->alive || u <= 0 || u >= 14 || v < 0 || v >= 10 || w->sprite < 0 || w->sprite >= LIERO_SPRITES)
+        u0 = 14 - u0;
+    if (!w->alive || w->sprite < 0 || w->sprite >= LIERO_SPRITES)
         return 0;
-    c = g->sprites[w->sprite * 256 + v * 16 + u];
-    return g->ds[DS_WORM_COLOURS + (c >> 3)] >> (c & 7) & 1;
+    for (u = u0 - reach; u <= u0 + reach; u++)
+        for (v = v0 - reach; v <= v0 + reach; v++)
+            if (u > 0 && u < 14 && v >= 0 && v < 10) {
+                int c = g->sprites[w->sprite * 256 + v * 16 + u];
+                if (g->ds[DS_WORM_COLOURS + (c >> 3)] >> (c & 7) & 1)
+                    return 1;
+            }
+    return 0;
 }
 
 /* Where the sight of the weapon held ends (0x3c97..0x3de6), for a weapon that has one (and for the weapon type 29,
@@ -166,7 +171,7 @@ static void look(struct liero_game *g, int worm)
         y += dy;
         cx = whole(x);
         cy = whole(y);
-        w->sight_hit = liero_on_worm(g, worm ^ 1, cx, cy);
+        w->sight_hit = liero_on_worm(g, worm ^ 1, 0, cx, cy);
     } while (g->tables.sets[LIERO_SET_SOLID][liero_cell(g, cx, cy) & 255] && !w->sight_hit && cx >= 0 && cx < LIERO_LEVEL_W &&
              cy >= 0 && cy < LIERO_LEVEL_H && ++steps < 4096);
     w->sight_x = cx;
