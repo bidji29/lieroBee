@@ -76,9 +76,9 @@ static int memory(const struct liero_game *g, long address)
 }
 
 /* A cell as the original reads it: rows one after the other, and outside the level 0, but for the three rows above its
-   top. Liero finds a row through a table of far pointers (allocated just before the rows: LIERO.EXE 0x10190), and
-   neither its shading (0x4ab1) nor its test of a bonus's place (0x20d1) checks the row, so above row 0 the words before
-   the table are taken for pointers. What follows is inferred, from rows -2 and -1 reading alike at every clock: the
+   top and those below its bottom. Liero finds a row through a table of far pointers (allocated just before the rows:
+   LIERO.EXE 0x10190), and neither its shading (0x4ab1) nor its test of a bonus's place (0x20d1) checks the row, so
+   above row 0 the words before the table are taken for pointers. What follows is inferred, from rows -2 and -1 reading alike at every clock: the
    table starts 8 bytes into its paragraph, so those two rows take the end of the block allocated before it, zeros, and
    read memory from address 0; row -3 then wraps round the segment, 65,524 bytes past the table's start, which is a
    cell of the level itself (row 127, column 116), and reads wherever those four cells point.
@@ -87,7 +87,17 @@ static int memory(const struct liero_game *g, long address)
    row's pointer is at offset 0 for an even row and 8 for an odd one (504 bytes a row), and the offset is 16 bits: a cell
    left of an odd row is the end of the row before (as flat), and a cell left of an even row wraps round the segment, 65,536
    cells on, to the level's cell there or, past its end, to memory that reads 0. (The rifle's explosions at the level's
-   left edge, clock-change-5, show it: their debris draws on those cells, and nothing else fits every step.) */
+   left edge, clock-change-5, show it: their debris draws on those cells, and nothing else fits every step.)
+   A row below the level is read the same way: the table has 350 pointers and no more (0x101fa), and the level's first
+   row follows it at once, so row 350's pointer is the level's own first four cells, row 351's the next four, and so on.
+   An explosion near the bottom looks for dirt there (0x14934, no test of the row), a draw for each cell that reads as
+   dirt. */
+static int through_cells(const struct liero_game *g, long at, long x)
+{
+    const unsigned char *p = g->level + at;
+    return memory(g, (word_at(p + 2) * 16L + ((word_at(p) + x) & 0xffff)) & 0xfffffL);
+}
+
 static int cell(const struct liero_game *g, long x, long y)
 {
     long i = y * W + x;
@@ -95,10 +105,10 @@ static int cell(const struct liero_game *g, long x, long y)
         i += 65536;
     if (y == -1 || y == -2)
         return memory(g, x & 0xffff);
-    if (y == -3) {
-        const unsigned char *p = g->level + ROW_MINUS_3;
-        return memory(g, (word_at(p + 2) * 16L + ((word_at(p) + x) & 0xffff)) & 0xfffffL);
-    }
+    if (y == -3)
+        return through_cells(g, ROW_MINUS_3, x);
+    if (y >= H && y < H + W / 4) /* the pointers the level's first row makes; further down is taken as 0 */
+        return through_cells(g, 4 * (y - H), x);
     return i < 0 || i >= LIERO_LEVEL_CELLS ? 0 : g->level[i];
 }
 

@@ -280,7 +280,7 @@ struct liero_game {
     unsigned char made[LIERO_PIXELS];   /* that frame */
 };
 
-/* liero_settle.c: a cell of the level as the original reads it, the rows above its top included. */
+/* liero_settle.c: a cell of the level as the original reads it, the rows above its top and below its bottom included. */
 int liero_cell(const struct liero_game *game, long x, long y);
 
 /* liero_walk.c: a frame of a worm under its player's keys, and where its aim's ring is drawn from. */
