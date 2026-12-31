@@ -140,8 +140,18 @@ struct liero_choice {
    writing is enough is supposed) or after the worm before it dug (clock-rope-1's step 759). */
 #define LIERO_WORK_KEYS 20000L
 
+/* A worm's ninja rope (liero_rope.c). */
+struct liero_rope {
+    int out;    /* it is thrown (+0x9c) */
+    int hooked; /* its hook holds (+0xc) */
+    int jump_taken; /* the jump key threw it and has not been let go since */
+    long x, y, vx, vy; /* the hook's place and speed, 65536ths of a cell */
+    long length;       /* 16ths of a cell: a rope longer than this pulls */
+};
+
 /* A worm as it moves: its place and speed in 65536ths of a cell, its aim in 65536ths of a 128th of a turn. */
 struct liero_worm {
+    struct liero_rope rope;
     long x, y, vx, vy;
     long aim, aim_speed;
     int right;   /* it faces right */
@@ -304,6 +314,13 @@ void liero_fire_worm(struct liero_game *game, int worm, int fire, int change);
 void liero_fire_change(struct liero_game *game, int worm, int change, int *left, int *right);
 /* liero_fire.c: a worm takes two bites out of the ground where it aims (called from liero_walk). */
 void liero_dig(struct liero_game *game, int worm);
+/* liero_fire.c: a cell of dirt of this colour thrown from (x, y), at an angle drawn at random. */
+void liero_throw_dirt(struct liero_game *game, int colour, long x, long y);
+/* liero_rope.c: the rope under its worm's keys (called from liero_walk; returns whether the jump key is seen), the two ropes
+   moved, once both worms have, and a worm's drawn in a viewport that starts at (vx, vy). */
+int liero_rope_keys(struct liero_game *game, int worm, int change, int up, int down, int jump);
+void liero_ropes(struct liero_game *game);
+void liero_rope_draw(struct liero_game *game, unsigned char *pixels, int view, int worm, int vx, int vy);
 void liero_fire_objects(struct liero_game *game, int frame);
 /* liero_fire.c: a worm takes the bonuses it is on (called from liero_walk), and an animated object is made at (x, y). */
 void liero_take_bonuses(struct liero_game *game, int worm);

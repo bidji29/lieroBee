@@ -291,6 +291,7 @@ void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsign
             s->worm[worm].alive = 1;
         } else if (f > s->shown[worm])
             liero_walk(g, worm, s->fire.palette_work + s->fire.work >= LIERO_WORK_KEYS ? next : keys);
+    liero_ropes(g);
     liero_fire_objects(g, f);
 }
 
@@ -586,6 +587,7 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
         for (worm = LIERO_WORMS - 1; worm >= 0; worm--) /* the second worm first (0x94aa), each after its sight */
             if (f >= s->shown[worm]) {
                 draw_sight(g, pixels, view, worm, vx[view], vy[view]);
+                liero_rope_draw(g, pixels, view, worm, vx[view], vy[view]);
                 liero_fire_cone(g, pixels, view, worm, vx[view], vy[view]);
                 draw_worm(g, pixels, view, worm, vx[view], vy[view], LIERO_SETTLES_AT + f);
             }

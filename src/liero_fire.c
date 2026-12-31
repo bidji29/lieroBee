@@ -402,6 +402,12 @@ static void make_nobj(struct liero_game *g, int type, int colour, long x, long y
     o->timer = tword(g, N_TIMER, t) - (long)rnd(g, (unsigned)tword(g, N_TIMER_SPREAD, t) & 0xffff);
 }
 
+void liero_throw_dirt(struct liero_game *g, int colour, long x, long y)
+{
+    int angle = (int)rnd(g, 0x80);
+    make_nobj(g, 3, colour, x, y, 0, 0, angle);
+}
+
 static void put(unsigned char *pixels, int view, long x, long y, int colour);
 static void shadow_pixel(unsigned char *pixels, int view, long x, long y);
 

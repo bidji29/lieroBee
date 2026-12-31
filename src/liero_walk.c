@@ -1,9 +1,9 @@
 /* A worm under its player's keys, a frame at a time, as LIERO.EXE's worm routine (file offset 0x285c) does it and in its
    order, as far as walking and jumping go: the cells round the place it is moving to are counted, a wall of one cell is
-   stepped up or down, the aim turns, the jump key is read, then friction, walls, gravity and the move, the sight of the
+   stepped up or down, the aim turns, the rope (liero_rope.c) and jump keys are read, then friction, walls, gravity and the move, the sight of the
    weapon held, and last the keys left and right, which walk, dig when both are held or, with the change key down, change
    the weapon held. So a jump moves the worm on its own frame, and a direction on the next one.
-   Not done here: the rope, firing, changing weapon, a bonus picked up and the bites of a dig (liero_fire.c), damage. */
+   Not done here: firing, changing weapon, a bonus picked up and the bites of a dig (liero_fire.c), damage. */
 
 #include "liero_game.h"
 
@@ -99,7 +99,7 @@ static void face(struct liero_worm *w, int right)
     w->walking = 1;
 }
 
-static void turn_aim(struct liero_worm *w, int up, int down)
+static void turn_aim(struct liero_worm *w, int up, int down, int winding)
 {
     long angle;
     if (w->aim_speed) {
@@ -112,6 +112,8 @@ static void turn_aim(struct liero_worm *w, int up, int down)
             set_angle(w, angle < (w->right ? 64 : 12) ? (w->right ? 64 : 12) : (w->right ? 116 : 64));
         }
     }
+    if (winding)
+        return;
     /* up raises the aim: towards 64 from either side */
     if (up && (w->right ? w->aim_speed > -AIM_TOP : w->aim_speed < AIM_TOP))
         w->aim_speed += w->right ? -AIM_STEP : AIM_STEP;
@@ -184,7 +186,7 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
     struct liero_worm *w = &g->settled.worm[worm];
     const unsigned char *k = g->settings.keys[worm];
     long nx = whole(w->x + w->vx), ny = whole(w->y + w->vy);
-    int count[4] = {0, 0, 0, 0}, side, step, left, right;
+    int count[4] = {0, 0, 0, 0}, side, step, left, right, jump;
 
     /* The edges of the level count as walls. The original adds them inside the loop over the sides, so a side's own
        count starts afresh after the sides before it added to it. */
@@ -209,12 +211,15 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
 
     liero_take_bonuses(g, worm); /* 0x2c5d */
 
-    turn_aim(w, held(keys, k[KEY_UP]), held(keys, k[KEY_DOWN]));
+    /* with the rope out and the change key held, up and down wind the rope, not the aim (0x3093) */
+    turn_aim(w, held(keys, k[KEY_UP]), held(keys, k[KEY_DOWN]), w->rope.out && held(keys, k[KEY_CHANGE]));
+    jump = liero_rope_keys(g, worm, held(keys, k[KEY_CHANGE]), held(keys, k[KEY_UP]), held(keys, k[KEY_DOWN]),
+                           held(keys, k[KEY_JUMP]));
 
     /* A jump (0x32f2): with something under the worm, the key gives it its speed up, once for each press. The counts
        above are those of before it, so on the frame it jumps the ground still rubs and no gravity is added. */
     if (!held(keys, k[KEY_CHANGE])) {
-        if (!held(keys, k[KEY_JUMP]))
+        if (!jump)
             w->jump_ready = 1;
         else if (count[DOWN] > 0 && w->jump_ready) {
             w->vy -= JUMP;
