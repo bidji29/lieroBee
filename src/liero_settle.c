@@ -30,7 +30,12 @@
 #define DS_OBJECT_DELAY 0x13ad   /* for each kind of animated object: the frames a picture stays, less one, */
 #define DS_OBJECT_PICTURE 0x13bb /* its first 16 x 16 sprite, */
 #define DS_OBJECT_LAST 0x13c9    /* and how many follow it */
-#define ROW_MINUS_3 64124    /* the level's cell whose four bytes are row -3's far pointer */
+/* Texts of LIERO.EXE's code segment (0x7ce3, 0xeea9, 0xeeca), a length and then the letters. */
+#define CS_PRESS_FIRE 0x5e20
+#define CS_SUICIDE 0xcf9c /* after the dead worm's name */
+#define CS_KILLED 0xcfaf  /* before it */
+#define TOLD_COLOUR 0x32
+#define ROW_MINUS_3 64124   /* the level's cell whose four bytes are row -3's far pointer */
 
 static unsigned rnd(struct liero_game *g, unsigned n)
 {
@@ -233,11 +238,23 @@ static int clamp(int v, int hi)
     return v < 0 ? 0 : v > hi ? hi : v;
 }
 
+/* 0x490a..0x49a6: a place for a worm that was at (ox, oy), drawn until one will do: moved down to what it can stand on, far
+   from there and from the other worm's place. */
+static void find_place(struct liero_game *g, int ox, int oy, int tx, int ty, int *px, int *py)
+{
+    int tries = 0;
+    do {
+        *px = (int)rnd(g, 494) + 5;
+        *py = (int)rnd(g, 340) + 5;
+        while (in_set(g, LIERO_SET_SOLID, cell(g, *px, *py + 4)))
+            ++*py;
+    } while (!place_ok(g, *px, *py, ox, oy, tx, ty) && ++tries < 100000);
+}
+
 void liero_settle(struct liero_game *g)
 {
     struct liero_settled *s = &g->settled;
     int worm, frame;
-    int ox[LIERO_WORMS] = {0, 0}, oy[LIERO_WORMS] = {0, 0};
     memset(s, 0, sizeof(*s));
     memset(g->keys_past, 0, sizeof(g->keys_past));
     for (worm = 0; worm < LIERO_WORMS; worm++) {
@@ -249,13 +266,9 @@ void liero_settle(struct liero_game *g)
         if (rnd(g, BONUS_ODDS) == 0)
             make_bonus(g, frame - 1);
     for (worm = 0; worm < LIERO_WORMS; worm++) {
-        int x, y, tries = 0;
-        do {
-            x = (int)rnd(g, 494) + 5;
-            y = (int)rnd(g, 340) + 5;
-            while (in_set(g, LIERO_SET_SOLID, cell(g, x, y + 4)))
-                y++;
-        } while (!place_ok(g, x, y, ox[worm], oy[worm], s->x[worm ^ 1], s->y[worm ^ 1]) && ++tries < 100000);
+        int x, y;
+        find_place(g, 0, 0, s->x[worm ^ 1], s->y[worm ^ 1], &x, &y);
+        s->worm[worm].lives = g->settings.lives;
         s->x[worm] = x;
         s->y[worm] = y;
         s->worm[worm].x = x * 65536L;
@@ -268,9 +281,50 @@ void liero_settle(struct liero_game *g)
     liero_fire_init(g);
 }
 
+/* 0x48ac..0x4c6d: a frame of a dead worm. Fire, pressed anew (the press is taken), makes it ready to come back; 150 frames
+   after its death it is put in a new place, the part of a cell it was at kept; and once its viewport, as the frame before
+   left it, has come within five cells of that place, a hole is cut there and a ready worm is back, still and in full
+   health. */
+static void come_back(struct liero_game *g, int worm, const unsigned char keys[LIERO_KEYS])
+{
+    struct liero_settled *s = &g->settled;
+    struct liero_worm *w = &s->worm[worm], *other = &s->worm[worm ^ 1];
+    int x, y, j;
+    if (liero_fire_seen(g, worm, keys)) {
+        w->back_ready = 1;
+        w->fire_taken = 1;
+    }
+    if (w->away > 0)
+        w->away--;
+    if (w->away == 0) {
+        find_place(g, (int)(w->x / 65536), (int)(w->y / 65536), (int)(other->x / 65536), (int)(other->y / 65536), &x, &y);
+        w->x = x * 65536L + w->x % 65536;
+        w->y = y * 65536L + w->y % 65536;
+        w->away--;
+    }
+    x = (int)(w->x / 65536);
+    y = (int)(w->y / 65536);
+    if (w->away >= 0 || !w->back_ready || abs(clamp(x - 80, 346) - s->fire.view_x[worm]) >= 5 ||
+        abs(clamp(y - 80, 192) - s->fire.view_y[worm]) >= 5)
+        return;
+    liero_cut_hole(g, x - 7, y - 7, rnd(g, 2));
+    if (g->settings.shadows)
+        shade_round(g, x, y);
+    for (j = y - 10; j <= y + 10; j++) /* the level without the first holes has this one */
+        if (j >= 0 && j < H) {
+            int from = x < 10 ? 0 : x - 10, to = x + 10 >= W ? W - 1 : x + 10;
+            memcpy(s->base + (long)j * W + from, g->level + (long)j * W + from, (size_t)(to - from + 1));
+        }
+    w->back_ready = 0;
+    w->alive = 1;
+    w->vx = w->vy = 0;
+    w->health = g->settings.health[worm];
+}
+
 /* A frame of the settled game (the first is 1), before it is drawn: the bonus chance (the first frame's is drawn above),
    then each worm in turn: on the frame after its viewport got to it, its hole is cut and it is there (0x4a57..0x4c41);
-   from the next it moves under its keys, those of the step after when what came before took long. */
+   from the next it moves under its keys, those of the step after when what came before took long, and dies when it has no
+   health left; a dead one waits, and one without lives stays so (0x28c1). Until it is there a worm takes the fire key. */
 void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsigned char keys[LIERO_KEYS],
                          const unsigned char next[LIERO_KEYS])
 {
@@ -283,14 +337,25 @@ void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsign
         settle_bonuses(g);
     if (f > 1 && g->settings.max_bonuses && rnd(g, BONUS_ODDS) == 0)
         make_bonus(g, LIERO_SETTLES_AT + f - 1);
-    for (worm = 0; worm < LIERO_WORMS; worm++)
+    for (worm = 0; worm < LIERO_WORMS; worm++) {
+        const unsigned char *seen = s->fire.palette_work + s->fire.work >= LIERO_WORK_KEYS ? next : keys;
+        if (f <= s->shown[worm] && liero_fire_seen(g, worm, seen))
+            s->worm[worm].fire_taken = 1;
         if (f == s->shown[worm]) {
             liero_cut_hole(g, s->x[worm] - 7, s->y[worm] - 7, rnd(g, 2));
             if (g->settings.shadows)
                 shade_round(g, s->x[worm], s->y[worm]);
             s->worm[worm].alive = 1;
-        } else if (f > s->shown[worm])
-            liero_walk(g, worm, s->fire.palette_work + s->fire.work >= LIERO_WORK_KEYS ? next : keys);
+        } else if (f > s->shown[worm] && s->worm[worm].lives > 0) {
+            if (s->worm[worm].alive) {
+                liero_walk(g, worm, seen);
+                if (s->worm[worm].health < 1)
+                    liero_die(g, worm);
+            } else {
+                come_back(g, worm, seen);
+            }
+        }
+    }
     liero_ropes(g);
     liero_fire_objects(g, f);
 }
@@ -538,7 +603,9 @@ static void draw_name(const struct liero_game *g, unsigned char *pixels, int wor
 
 /* The two viewports at `frame` frames after the worms were put (the first is 1). Until its worm is there, each walks four
    cells a frame to where the worm will be (80 up and to the left of it, but inside the level); once the worm is there
-   (its hole shows too) the viewport is on it, wherever it goes (0x763c). A worm shows in either viewport it is in. */
+   (its hole shows too) the viewport is on it, wherever it goes (0x763c). A worm shows in either viewport it is in. Once a
+   worm has died its viewport stays where it died, and when it has a new place goes there from where the frame before left
+   the viewport, shaking included, four cells a frame (0x7780). Called once a frame. */
 void liero_camera(struct liero_game *g, int f, int vx[LIERO_WORMS], int vy[LIERO_WORMS])
 {
     struct liero_settled *s = &g->settled;
@@ -546,6 +613,11 @@ void liero_camera(struct liero_game *g, int f, int vx[LIERO_WORMS], int vy[LIERO
     for (worm = 0; worm < LIERO_WORMS; worm++) {
         int ff, tx = clamp((int)(s->worm[worm].x / 65536) - 80, 346), ty = clamp((int)(s->worm[worm].y / 65536) - 80, 192);
         vx[worm] = vy[worm] = 0;
+        if (s->worm[worm].died && !s->worm[worm].alive && s->worm[worm].away <= 0) {
+            vx[worm] = s->fire.view_x[worm] + clamp(tx - s->fire.view_x[worm] + 4, 8) - 4;
+            vy[worm] = s->fire.view_y[worm] + clamp(ty - s->fire.view_y[worm] + 4, 8) - 4;
+            continue;
+        }
         if (f >= s->shown[worm]) {
             vx[worm] = tx;
             vy[worm] = ty;
@@ -561,23 +633,75 @@ void liero_camera(struct liero_game *g, int f, int vx[LIERO_WORMS], int vy[LIERO
     }
 }
 
+/* A text of LIERO.EXE's code segment, where `at` is a length and then the letters; the image follows the header. */
+static void code_text(const struct liero_game *g, unsigned at, char out[40])
+{
+    size_t start = word_at(g->exe.data + 8) * 16 + (size_t)at, n = 0;
+    if (start < g->exe.size)
+        n = g->exe.data[start];
+    if (n > 39 || start + 1 + n > g->exe.size)
+        n = 0;
+    memcpy(out, g->exe.data + start + 1, n);
+    out[n] = 0;
+}
+
+/* Over the level and under everything that moves: a dead worm that has a new place is asked for fire (0x7cbd), and its death
+   is told in the other viewport (0x8533..0x8748), by the text the menu made as the game began (0xee94): its name and what it
+   did, or how the other put it and its name, cut at 40 letters. The text comes down from above the screen a row every other
+   frame, and goes back up in the last frames before the new place. */
+static void draw_dead(struct liero_game *g, unsigned char *pixels, int count)
+{
+    char text[40 + LIERO_NAME_MAX + 40];
+    int worm, i, n;
+    for (worm = 0; worm < LIERO_WORMS; worm++) {
+        const struct liero_worm *w = &g->settled.worm[worm];
+        if (w->died && !w->alive && w->away <= 0 && !w->back_ready) {
+            code_text(g, CS_PRESS_FIRE, text);
+            g->settled.fire.work += liero_text(g, pixels, text, 160 * worm + 50, 76, TOLD_COLOUR);
+        }
+    }
+    for (worm = 0; worm < LIERO_WORMS; worm++) {
+        struct liero_worm *w = &g->settled.worm[worm];
+        if (!w->died || w->alive)
+            continue;
+        text[0] = 0;
+        if (w->by_other)
+            code_text(g, CS_KILLED, text);
+        n = (int)strlen(text);
+        for (i = 0; i < LIERO_NAME_MAX && g->names[worm][i]; i++)
+            text[n++] = (char)g->names[worm][i];
+        text[n] = 0;
+        if (!w->by_other)
+            code_text(g, CS_SUICIDE, text + n);
+        text[40] = 0;
+        g->settled.fire.work += liero_text(g, pixels, text, 160 * (worm ^ 1) + 2, w->message, TOLD_COLOUR);
+        if (!(count & 1)) {
+            if (w->away > 16)
+                w->message += w->message < 2;
+            else
+                w->message -= w->message > -8;
+        }
+    }
+}
+
 void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS], unsigned long frame,
                         const unsigned char keys[LIERO_KEYS])
 {
     struct liero_settled *s = &g->settled;
-    int worm, view, x, y, i, j, f = (int)frame, vx[LIERO_WORMS], vy[LIERO_WORMS];
+    int worm, view, x, y, i, j, f = (int)frame;
+    const int *vx = s->fire.view_x, *vy = s->fire.view_y; /* the viewports, shaken by explosions (0x78bb) */
     if (!s->ready)
         return;
-    liero_camera(g, f, vx, vy);
-    for (worm = 0; worm < LIERO_WORMS; worm++) { /* an explosion shakes the screen (drawn at 0x78bb) */
-        vx[worm] = clamp(vx[worm] + s->fire.shake_dx[worm], 346);
-        vy[worm] = clamp(vy[worm] + s->fire.shake_dy[worm], 192);
-    }
     for (view = 0; view < LIERO_WORMS; view++) {
-        for (y = 0; y < 158; y++)
+        for (y = 0; y < 158; y++) {
             for (x = 0; x < 158; x++)
                 pixels[y * LIERO_WIDTH + 160 * view + x] = (unsigned char)level_at(g, f, vx[view] + x, vy[view] + y);
+            pixels[y * LIERO_WIDTH + 160 * view + 158] = pixels[y * LIERO_WIDTH + 160 * view + 159] = 0;
+        }
         liero_fire_unchanged(g, pixels, view, vx[view], vy[view]);
+    }
+    draw_dead(g, pixels, LIERO_SETTLES_AT + f);
+    for (view = 0; view < LIERO_WORMS; view++) {
         for (i = 0; i < liero_bonus_places(g); i++) { /* 0x87b0: near its end a bonus blinks, two frames of four */
             const struct liero_bonus *b = &s->bonus_drawn[i];
             if (b->kind > 0 && (b->time > BONUS_BLINKS || ((LIERO_SETTLES_AT + f) & 3) > 1))
@@ -585,13 +709,13 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
         }
         liero_fire_draw(g, pixels, view, vx[view], vy[view]);
         for (worm = LIERO_WORMS - 1; worm >= 0; worm--) /* the second worm first (0x94aa), each after its sight */
-            if (f >= s->shown[worm]) {
+            if (s->worm[worm].alive) {
                 draw_sight(g, pixels, view, worm, vx[view], vy[view]);
                 liero_rope_draw(g, pixels, view, worm, vx[view], vy[view]);
                 liero_fire_cone(g, pixels, view, worm, vx[view], vy[view]);
                 draw_worm(g, pixels, view, worm, vx[view], vy[view], LIERO_SETTLES_AT + f);
             }
-        if (f >= s->shown[view]) {
+        if (s->worm[view].alive) {
             draw_aim(g, pixels, view, vx[view], vy[view]);
             if (liero_changing(g, view, keys))
                 draw_name(g, pixels, view, vx[view], vy[view]);
@@ -599,11 +723,14 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
     }
     liero_fire_specks(g, pixels, vx, vy);
     liero_fire_status(g, pixels);
+    for (worm = 0; worm < LIERO_WORMS; worm++)
+        if (s->worm[0].died || s->worm[1].died)
+            liero_draw_score(g, pixels, worm);
     for (j = 0; j < 35; j++) /* the map, from the level as it is now */
         for (i = 0; i < 51; i++)
             pixels[(162 + j) * LIERO_WIDTH + 134 + i] = (unsigned char)level_at(g, f, 5 + 10 * i, 5 + 10 * j);
     for (worm = 0; worm < LIERO_WORMS; worm++) /* and a dot for each worm once it shows, in its first colour */
-        if (f >= s->shown[worm]) {
+        if (s->worm[worm].alive) {
             int wx = clamp((int)(s->worm[worm].x / 65536), W - 1), wy = clamp((int)(s->worm[worm].y / 65536), H - 1);
             pixels[(162 + wy / 10) * LIERO_WIDTH + 134 + wx / 10] = (unsigned char)(worm ? 0x85 : 0x81);
         }

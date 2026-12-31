@@ -49,6 +49,15 @@ int liero_changing(const struct liero_game *g, int worm, const unsigned char key
     return held(keys, g->settings.keys[worm][KEY_CHANGE]);
 }
 
+int liero_fire_seen(struct liero_game *g, int worm, const unsigned char keys[LIERO_KEYS])
+{
+    struct liero_worm *w = &g->settled.worm[worm];
+    int down = held(keys, g->settings.keys[worm][KEY_FIRE]);
+    if (!down)
+        w->fire_taken = 0;
+    return down && !w->fire_taken;
+}
+
 /* How many of a side's cells round (x, y) a worm cannot pass through. */
 static int blocked(const struct liero_game *g, long x, long y, int side)
 {
@@ -227,7 +236,7 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
         }
     }
 
-    liero_fire_worm(g, worm, held(keys, k[KEY_FIRE]), held(keys, k[KEY_CHANGE]));
+    liero_fire_worm(g, worm, liero_fire_seen(g, worm, keys), held(keys, k[KEY_CHANGE]));
 
     if (count[DOWN] > 0)
         w->vx = w->vx * 89 / 100;

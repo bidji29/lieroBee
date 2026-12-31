@@ -45,13 +45,20 @@ static int text_width(const struct liero_game *g, const char *s)
     return w;
 }
 
+/* 0x11779: a letter that would pass the screen's right edge goes to the next line, under the text's start; the font's last
+   byte is how far down that is. */
 static void draw_plain(const struct liero_game *g, unsigned char *screen, const char *s, int x, int y, int colour)
 {
+    int start = x;
     for (; *s; s++) {
         const unsigned char *glyph = glyph_of(g, (unsigned char)*s);
         int row, col;
         if (!glyph)
             continue;
+        if (x > SCREEN_W - 1 - glyph[63]) {
+            x = start;
+            y += g->ds[LIERO_DS_FONT + (FONT_GLYPHS << 6) - 1];
+        }
         for (row = 0; row < 7; row++)
             for (col = 0; col < 8; col++) {
                 int px = x + col, py = y + row;
@@ -66,6 +73,17 @@ static void draw_text(const struct liero_game *g, unsigned char *screen, const c
 {
     draw_plain(g, screen, s, x + 1, y + 1, 0);
     draw_plain(g, screen, s, x, y, colour);
+}
+
+/* What a letter costs the original (0x11676), counted on its code: the plain way, and the one of a letter that is partly off
+   the screen, which looks at every pixel. */
+#define T_LETTER 465
+#define T_LETTER_CUT 970
+
+long liero_text(const struct liero_game *g, unsigned char *pixels, const char *text, int x, int y, int colour)
+{
+    draw_text(g, pixels, text, x, y, colour);
+    return (long)strlen(text) * ((y + 1 < 0 ? T_LETTER_CUT : T_LETTER) + (y < 0 ? T_LETTER_CUT : T_LETTER));
 }
 
 /* A number as text, with a trailing percent sign if asked. */
@@ -296,6 +314,19 @@ void liero_draw_game(struct liero_game *g, unsigned char pixels[LIERO_PIXELS])
             pixels[167 * SCREEN_W + 218 * worm + x] = COLOUR_HEALTH;
         }
     }
+}
+
+/* 0x7d20..0x7dbc: the two lines under a worm's viewport, once its counts have changed. */
+void liero_draw_score(const struct liero_game *g, unsigned char *pixels, int worm)
+{
+    const struct liero_worm *w = &g->settled.worm[worm];
+    char text[16] = "Kills: ";
+    fill(pixels, 218 * worm, 171, 218 * worm + 99, 185);
+    number_text(text + 7, (unsigned)w->kills, 0);
+    draw_text(g, pixels, text, 218 * worm, 171, COLOUR_KILLS);
+    memcpy(text, "Lives: ", 7);
+    number_text(text + 7, (unsigned)w->lives, 0);
+    draw_text(g, pixels, text, 218 * worm, 178, COLOUR_LIVES);
 }
 
 /* The loading bar of each worm, `length` cells long, two lines high over the health: its colour goes from 234 to 244 as

@@ -408,6 +408,59 @@ void liero_throw_dirt(struct liero_game *g, int colour, long x, long y)
     make_nobj(g, 3, colour, x, y, 0, 0, angle);
 }
 
+/* The bit that marks what a worm fired, and all that comes of it (0x80 for one of the two worms). */
+#define DS_OWNER 0x6c        /* byte, for each worm */
+#define DS_DEATH_BLOOD 0x6e  /* word: the drops of blood a worm that dies throws, at 100 percent blood */
+
+static int owner_bit(const struct liero_game *g, int worm)
+{
+    return g->ds[DS_OWNER + worm] & 0x80;
+}
+
+/* 0x5c78, 0x6d2e, 0x13a81: a worm just hurt that has no health left keeps whose the thing was (`type` has its owner's bit;
+   what is nobody's, a bonus that blows up, has none and counts as the worm's whose bit is 0). */
+static void credit(const struct liero_game *g, struct liero_worm *w, int worm, int type)
+{
+    if (w->health <= 0)
+        w->by_other = (type & 0x80) != owner_bit(g, worm);
+}
+
+/* 0x4637..0x48a4: a worm without health dies: its shell, its fire cone, its rope and the other's sight on it are gone, it
+   loses a life, the other gains a kill if the thing was its own, blood and eight pieces of the worm (light objects of a kind
+   of its own) are thrown with a third of its speed, the pieces round it one to each eighth of a turn, and its aim is drawn
+   for when it is back. The fire key is taken out of the table of keys. (The flag it may carry and the count of who died
+   last are those of other game modes: not rebuilt.) */
+void liero_die(struct liero_game *g, int worm)
+{
+    struct liero_worm *w = &g->settled.worm[worm], *other = &g->settled.worm[worm ^ 1];
+    struct liero_arm *a = &g->settled.fire.arm[worm];
+    int k, n = (int16_t)((unsigned)tword(g, DS_DEATH_BLOOD, 0) * g->settings.blood) / 100;
+    a->shell = 0;
+    a->shooting = 0;
+    other->sight_hit = 0;
+    w->message = -8;
+    w->rope.out = 0;
+    w->lives--;
+    if (w->by_other)
+        other->kills++;
+    w->alive = 0;
+    w->died = 1;
+    w->away = 150;
+    for (k = 1; k <= n; k++) {
+        int angle = (int)rnd(g, 0x80);
+        spend(g, T_BLOOD);
+        make_nobj(g, 7, 0, hi(w->x), hi(w->y), w->vx / 3, w->vy / 3, angle);
+    }
+    for (k = 0; k < 8; k++) {
+        int angle = 14 * k + 7 + (int)rnd(g, 14);
+        spend(g, T_BLOOD);
+        make_nobj(g, worm + 1, 0, hi(w->x), hi(w->y), w->vx / 3, w->vy / 3, angle);
+    }
+    w->aim = with_hi(w->aim, rnd(g, 100) > 50 ? 0x20 : 0x60);
+    w->right = hi(w->aim) > 0x20;
+    w->fire_taken = 1;
+}
+
 static void put(unsigned char *pixels, int view, long x, long y, int colour);
 static void shadow_pixel(unsigned char *pixels, int view, long x, long y);
 
@@ -515,6 +568,7 @@ static int hit_by_nobj(struct liero_game *g, const struct liero_nobj *o, int *of
         hit->vx += hundredths(tbyte(g, N_BLOW, t), o->vx);
         hit->vy += hundredths(tbyte(g, N_BLOW, t), o->vy);
         hit->health -= tbyte(g, N_HARM, t);
+        credit(g, hit, w, o->type);
         n = tbyte(g, N_BLOOD, t) * g->settings.blood / 100;
         for (k = 1; k <= n; k++) {
             int angle = (int)rnd(g, 0x80);
@@ -675,6 +729,7 @@ static void make_sobj(struct liero_game *g, int type, int x, int y)
             spend(g, T_HURT);
             if (w->health > 0) {
                 w->health -= (int)(tbyte(g, S_DAMAGE, t) * strength / range);
+                credit(g, w, i, type);
                 n = g->settings.blood * strength / 100;
                 for (k = 1; k <= n; k++) {
                     int angle = (int)rnd(g, 0x80);
@@ -989,7 +1044,7 @@ static void turn_bullet(const struct liero_game *g, struct liero_bullet *b)
    level's edge if it bounces, slows down if it does, and leaves its trail. */
 static void bounce_and_trail(struct liero_game *g, struct liero_bullet *b)
 {
-    int type = b->type, owner = b->owner ? 0x80 : 0, bounce = tbyte(g, DS_BOUNCE, type), drag = tword(g, DS_DRAG, type);
+    int type = b->type, owner = owner_bit(g, b->owner), bounce = tbyte(g, DS_BOUNCE, type), drag = tword(g, DS_DRAG, type);
     int count = (LIERO_SETTLES_AT + g->settled.fire.frame) & 0xffff;
     int puff = tbyte(g, DS_TRAIL_PUFF, type), puff_period = tbyte(g, DS_TRAIL_PUFF_PERIOD, type);
     int object = tbyte(g, DS_TRAIL, type), period = tbyte(g, DS_TRAIL_PERIOD, type);
@@ -1076,6 +1131,7 @@ static int move_bullet(struct liero_game *g, struct liero_bullet *b)
             hit->vx += hundredths(tbyte(g, DS_BLOW, type), b->vx);
             hit->vy += hundredths(tbyte(g, DS_BLOW, type), b->vy);
             hit->health -= tbyte(g, DS_DAMAGE, type);
+            credit(g, hit, w, owner_bit(g, b->owner));
             {
                 int k, n = tbyte(g, DS_BLOOD, type) * g->settings.blood / 100;
                 for (k = 1; k <= n; k++) {
@@ -1091,7 +1147,7 @@ static int move_bullet(struct liero_game *g, struct liero_bullet *b)
         }
     }
     if (explode) {
-        int k, owner = b->owner ? 0x80 : 0;
+        int k, owner = owner_bit(g, b->owner);
         if (tbyte(g, DS_EXPLOSION, type) > 0)
             make_sobj(g, tbyte(g, DS_EXPLOSION, type) | owner, (int)ox, (int)oy);
         for (k = 0; k < tbyte(g, DS_SPLINTERS, type); k++) { /* 0x6f56 */
@@ -1392,9 +1448,14 @@ void liero_fire_status(struct liero_game *g, unsigned char *pixels)
         const struct liero_worm *w = &g->settled.worm[worm];
         const struct liero_gun *a = &f->arm[worm].gun[f->arm[worm].held];
         int x = g->ds[DS_BAR_X + 2 * worm] | g->ds[DS_BAR_X + 2 * worm + 1] << 8, len, blink, row;
-        if (!w->alive)
+        if (!w->alive && !w->died)
             continue;
-        len = g->settings.health[worm] ? f->health_shown[worm] * 100 / g->settings.health[worm] : 0;
+        if (w->alive)
+            len = g->settings.health[worm] ? f->health_shown[worm] * 100 / g->settings.health[worm] : 0;
+        else { /* 0x7acc: a dead worm's fills again until it is put in a new place */
+            len = 100 - 25 * w->away / 37;
+            len = len < 0 ? 0 : len > 100 ? 100 : len;
+        }
         bar(pixels, x, 161, len, 0xea + len / 10);
         if (a->loaded)
             len = a->ammo > 0 && tbyte(g, DS_AMMO, a->type) ? a->ammo * 100 / tbyte(g, DS_AMMO, a->type) : 0;
@@ -1402,7 +1463,7 @@ void liero_fire_status(struct liero_game *g, unsigned char *pixels)
             len = 100 - (int)(a->reload * 100 / loading_time(g, a->type));
         bar(pixels, x, 166, len, 0xf5 + len / 10);
         /* 0x7c7e: while it loads the weapon's name of the state blinks, eleven frames of twenty */
-        blink = !a->loaded && ((LIERO_SETTLES_AT + f->frame) & 0xffff) % 20 > 10;
+        blink = w->alive && !a->loaded && ((LIERO_SETTLES_AT + f->frame) & 0xffff) % 20 > 10;
         if (blink) {
             if (!f->text_on[worm])
                 for (row = 0; row < 5; row++)

@@ -163,6 +163,13 @@ struct liero_worm {
     long sight_x, sight_y; /* the cell its sight ends on, 0, 0 until it has looked */
     int sight_hit;         /* its sight is on the other worm */
     int health;
+    int lives, kills;      /* as the lines under its viewport say (+0x38, +0x3c) */
+    int by_other;          /* the last thing that brought its health to nothing was the other worm's (+0x96) */
+    int died;              /* it has died once: from then its viewport and its return go by what follows */
+    int away;              /* frames until a dead worm is put in a new place, -1 once it is (+0x4c) */
+    int back_ready;        /* fire was pressed while it was dead (+0x9f) */
+    int fire_taken;        /* the fire key was taken out of the table of keys: not seen again until it is let go */
+    int message;           /* the row its death is told on, in the other viewport (0x652c) */
 };
 
 /* A place of the original's list of bonuses: its kind (0: the place is free, 1 a weapon's box, 2 health), where it is, the
@@ -316,6 +323,14 @@ void liero_fire_change(struct liero_game *game, int worm, int change, int *left,
 void liero_dig(struct liero_game *game, int worm);
 /* liero_fire.c: a badly hurt worm loses a drop of blood now and then (called last from liero_walk). */
 void liero_bleed(struct liero_game *game, int worm);
+/* liero_fire.c: a worm with no health left dies (called after liero_walk). */
+void liero_die(struct liero_game *game, int worm);
+/* liero_walk.c: whether the fire key is seen: held, and not taken since it was last let go. */
+int liero_fire_seen(struct liero_game *game, int worm, const unsigned char keys[LIERO_KEYS]);
+/* liero_menu.c: a text of the game's font with its shadow (returns about what it costs the original, in instructions), and
+   the lines of a worm's kills and lives written again. */
+long liero_text(const struct liero_game *game, unsigned char *pixels, const char *text, int x, int y, int colour);
+void liero_draw_score(const struct liero_game *game, unsigned char *pixels, int worm);
 /* liero_fire.c: a cell of dirt of this colour thrown from (x, y), at an angle drawn at random. */
 void liero_throw_dirt(struct liero_game *game, int colour, long x, long y);
 /* liero_rope.c: the rope under its worm's keys (called from liero_walk; returns whether the jump key is seen), the two ropes
