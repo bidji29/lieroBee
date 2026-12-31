@@ -7,7 +7,7 @@
    of the fast kind (the rifle's: the same, several times a frame), with the splinters they leave.
 
    The frame's order (0xbed8): the worms (this file's liero_fire_worm, from liero_walk), then the objects, in the loops of
-   0x75d6: the puffs, the bullets, the light objects, each drawn where it is and then moved, in the order of its slots. */
+   0x75d6: the bonuses, the puffs, the bullets, the light objects, each drawn where it is and then moved, in the order of its slots. */
 
 #include <string.h>
 
@@ -88,6 +88,10 @@
 #define D_FILL 0x1373        /* the first of the pictures that fill it */
 #define D_FILLS 0x137d       /* and how many */
 #define D_MODE 0x1387        /* bit 0: the second way of filling */
+
+/* The bonuses'. */
+#define DS_BONUS_PUFF 0x135f /* byte, for each kind of bonus: the puff it goes with when its time is out */
+#define BONUS_BLOWS_UP 1     /* the puff of a bonus that blows up */
 
 /* How long the original's frame takes, in instructions (the DOS machine of the references runs 40000 a millisecond, see
    liero_level.c): what its loops do for each thing below, counted on their disassembly along the way they most often go
@@ -560,7 +564,7 @@ static void make_sobj(struct liero_game *g, int type, int x, int y)
 {
     struct liero_fire *f = &g->settled.fire;
     struct liero_sobj *s;
-    int t = type & 0x7f, i = 0, range;
+    int t = type & 0x7f, i = 0, range, force;
     while (i < LIERO_SOBJECTS - 1 && f->sobj[i].type > 0)
         i++;
     s = &f->sobj[i];
@@ -577,17 +581,17 @@ static void make_sobj(struct liero_game *g, int type, int x, int y)
     s->y = y - 8;
     s->frame = 0;
     s->delay = tbyte(g, S_DELAY, t);
-    if (tbyte(g, S_DAMAGE, t) == 0)
-        return;
     range = tbyte(g, S_RANGE, t);
-    spend(g, (long)T_SCAN * (LIERO_BULLETS + LIERO_NOBJECTS)); /* 0x13fb9, 0x14659: every slot is looked at */
-    for (i = 0; i < LIERO_NOBJECTS; i++)
+    force = tbyte(g, S_DAMAGE, t) > 0; /* 0x13769: a puff without force leaves the worms and the objects alone, no more */
+    if (force)
+        spend(g, (long)T_SCAN * (LIERO_BULLETS + LIERO_NOBJECTS)); /* 0x13fb9, 0x14659: every slot is looked at */
+    for (i = 0; force && i < LIERO_NOBJECTS; i++)
         if (f->nobj[i].type != 0)
             spend(g, T_SCAN_TAKEN);
-    for (i = 0; i < LIERO_BULLETS; i++)
+    for (i = 0; force && i < LIERO_BULLETS; i++)
         if (f->bullet[i].type != 0)
             spend(g, T_SCAN_TAKEN);
-    for (i = 0; i < LIERO_WORMS; i++) { /* a worm within reach is pushed, hurt, and bleeds */
+    for (i = 0; force && i < LIERO_WORMS; i++) { /* a worm within reach is pushed, hurt, and bleeds */
         struct liero_worm *w = &g->settled.worm[i];
         long wx = hi(w->x), wy = hi(w->y);
         spend(g, T_REACH);
@@ -634,9 +638,59 @@ static void make_sobj(struct liero_game *g, int type, int x, int y)
             shade(g, x, y, 10);
         }
     }
+    for (i = 0; i < liero_bonus_places(g); i++) { /* 0x14c16: a bonus within reach blows up in its turn */
+        struct liero_bonus *b = &g->settled.bonus[i];
+        long by = hi(b->y);
+        if (b->kind > 0 && b->x > x - range && b->x < x + range && by > y - range && by < y + range) {
+            b->kind = 0;
+            make_sobj(g, BONUS_BLOWS_UP, b->x, (int)by);
+        }
+    }
+}
+
+void liero_make_sobj(struct liero_game *g, int type, int x, int y)
+{
+    make_sobj(g, type, x, y);
 }
 
 /* ---- the worm ---- */
+
+/* 0x2c5d..0x2ea0: a worm takes each bonus it is on. Health is left where it is by a worm that lacks none; it gives 10 to 60
+   hundredths of the full health, and no more than that in all. A box blows up twice in ten; otherwise its weapon takes
+   the place of the one held, with all its shots, loaded, and the fire cone goes out. (The place's delay is kept.) */
+void liero_take_bonuses(struct liero_game *g, int worm)
+{
+    struct liero_worm *w = &g->settled.worm[worm];
+    struct liero_arm *a = &g->settled.fire.arm[worm];
+    struct liero_gun *gun = &a->gun[a->held];
+    long wx = hi(w->x), wy = hi(w->y);
+    int i, full = g->settings.health[worm];
+    for (i = 0; i < liero_bonus_places(g); i++) {
+        struct liero_bonus *b = &g->settled.bonus[i];
+        long by = hi(b->y);
+        if (b->kind == 0 || b->x <= wx - 5 || b->x >= wx + 5 || by <= wy - 5 || by >= wy + 7)
+            continue;
+        if (b->kind == 2) {
+            if (w->health >= full)
+                continue;
+            b->kind = 0;
+            w->health += (int)(((rnd(g, 51) + 10) * (unsigned)full & 0xffff) / 100);
+            if (w->health > full)
+                w->health = full;
+        } else if (rnd(g, 10) > 1) {
+            b->kind = 0;
+            a->shooting = 0;
+            a->cone = -1;
+            gun->type = b->weapon;
+            gun->ammo = tbyte(g, DS_AMMO, gun->type);
+            gun->loaded = 1;
+            gun->reload = 0;
+        } else {
+            b->kind = 0;
+            make_sobj(g, BONUS_BLOWS_UP, b->x, (int)by);
+        }
+    }
+}
 
 void liero_fire_worm(struct liero_game *g, int worm, int fire, int change)
 {
@@ -862,6 +916,15 @@ void liero_fire_objects(struct liero_game *g, int frame)
     for (i = 0; i < LIERO_WORMS; i++)
         if (g->settled.worm[i].alive && f->arm[i].shooting && tbyte(g, DS_FIRE_CONE, f->arm[i].gun[f->arm[i].held].type) > 0)
             spend(g, T_CONE);
+    /* the bonuses (0x875d), each drawn, then moved; one whose time is out goes with a puff, which may blow up the next */
+    for (i = 0; i < liero_bonus_places(g); i++) {
+        struct liero_bonus *b = &g->settled.bonus[i];
+        g->settled.bonus_drawn[i] = *b;
+        if (b->kind > 0 && liero_move_bonus(g, b)) {
+            make_sobj(g, tbyte(g, DS_BONUS_PUFF, b->kind), b->x, (int)hi(b->y));
+            b->kind = 0;
+        }
+    }
     /* the puffs: drawn, then a frame older */
     memcpy(f->sdrawn, f->sobj, sizeof(f->sobj));
     for (i = 0; i < LIERO_SOBJECTS; i++) {

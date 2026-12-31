@@ -19,7 +19,9 @@
 #define ABOVE_GROUND 12     /* a dirt colour, for the vectors' bytes that read as dirt (see memory) */
 #define IMAGE_SEGMENT 0x1a1  /* where DOS loads LIERO.EXE's image: chosen, not derived (see memory) */
 #define BONUS_GRAVITY 1500   /* added to a bonus's speed each frame it is over open air, in 65536ths of a cell (0x72bf) */
-#define BONUS_FRAMES 600     /* by then a bonus lies still */
+#define BONUS_BLINKS 220     /* a bonus with no more frames than this left blinks */
+#define DS_BONUS_TIME 0x1360        /* for each kind of bonus, words: the frames it stays, */
+#define DS_BONUS_TIME_SPREAD 0x1364 /* and a draw of this more */
 #define SMALL_PICTURES 28174 /* where LIERO.CHR's 7 x 7 pictures start, worked back, not read from the loader: the box is
                                 found at 33074, and LIERO.EXE's table gives it number 100 */
 #define SMALL_LETTERS 34548  /* where its 4 x 4 letters start (LIERO.EXE's loader, 0xf41b: 0x1c0 bytes at 0x86f4) */
@@ -126,23 +128,30 @@ static int place_ok(const struct liero_game *g, int x, int y, int ox, int oy, in
     return 1;
 }
 
-/* 0x2237: a bonus is made. Its draws: the kind, its time, for the first kind the weapon (again while that one is not
-   allowed), and a place (0x20d1: the 5 x 5 cells round it hold neither dirt nor rock) until one is found. */
+int liero_bonus_places(const struct liero_game *g)
+{
+    return g->settings.max_bonuses < LIERO_BONUSES ? g->settings.max_bonuses : LIERO_BONUSES;
+}
+
+/* 0x2237: a bonus is made, in the first free place of the list, if there is one. Its draws: the kind, its time, for the
+   first kind the weapon (again while that one is not allowed), and a place (0x20d1: the 5 x 5 cells round it hold neither
+   dirt nor rock) until one is found. */
 static void make_bonus(struct liero_game *g, int at)
 {
-    struct liero_settled *s = &g->settled;
-    int slot = 1, type, x, y, i, j, bad;
-    while (slot <= (int)g->settings.max_bonuses && slot < LIERO_SLOTS && s->used[slot])
+    struct liero_bonus *b;
+    int slot = 0, x, y, i, j, bad;
+    while (slot < liero_bonus_places(g) && g->settled.bonus[slot].kind > 0)
         slot++;
-    if (slot > (int)g->settings.max_bonuses || slot >= LIERO_SLOTS)
+    if (slot >= liero_bonus_places(g))
         return;
-    type = (int)rnd(g, 2) + 1;
-    rnd(g, 2000);
-    if (type == 1) {
-        int weapon = (int)rnd(g, 40) + 1;
-        while (g->settings.weapon_state[weapon] == 2)
-            weapon = (int)rnd(g, 40) + 1;
-    }
+    b = &g->settled.bonus[slot];
+    b->kind = (int)rnd(g, 2) + 1;
+    b->time = (int)rnd(g, word_at(g->ds + DS_BONUS_TIME_SPREAD + 2 * b->kind));
+    b->time += (int)word_at(g->ds + DS_BONUS_TIME + 2 * b->kind);
+    if (b->kind == 1)
+        do
+            b->weapon = (int)rnd(g, 40) + 1;
+        while (g->settings.weapon_state[b->weapon] == 2);
     do {
         x = (int)rnd(g, 504);
         y = (int)rnd(g, 350);
@@ -154,13 +163,35 @@ static void make_bonus(struct liero_game *g, int at)
                     break;
                 }
     } while (bad);
-    s->used[slot] = 1;
-    if (s->bonuses < LIERO_BONUSES) {
-        struct liero_bonus *b = &s->bonus[s->bonuses++];
-        b->x = x;
-        b->y = y;
-        b->kind = type;
-        b->at = at;
+    b->x = x;
+    b->y = y * 65536L + b->y % 65536; /* the original writes the high word alone */
+    b->vy = 0;
+    b->at = at;
+    if (at >= LIERO_SETTLES_AT) /* 0x233e; before, settle_bonuses makes it */
+        liero_make_sobj(g, APPEARING, x, y);
+}
+
+/* The bonuses made while the bars loaded, brought to the settled game's first frame: they have fallen since, over a level
+   nothing changed, and what shows where each appeared is so many frames older. None runs out of time so early. */
+static void settle_bonuses(struct liero_game *g)
+{
+    int i, t;
+    for (i = 0; i < liero_bonus_places(g); i++) {
+        struct liero_bonus *b = &g->settled.bonus[i];
+        struct liero_sobj *o = g->settled.fire.sobj;
+        int stays = g->ds[DS_OBJECT_DELAY + APPEARING] + 1;
+        if (b->kind == 0)
+            continue;
+        t = LIERO_SETTLES_AT - b->at;
+        if (t < stays * (g->ds[DS_OBJECT_LAST + APPEARING] + 1)) {
+            while (o->type != 0)
+                o++;
+            liero_make_sobj(g, APPEARING, b->x, (int)(b->y / 65536));
+            o->frame = t / stays;
+            o->delay = stays - 1 - t % stays;
+        }
+        while (t-- > 0)
+            liero_move_bonus(g, b);
     }
 }
 
@@ -237,6 +268,8 @@ void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsign
     if (!s->ready)
         return;
     s->fire.work = 0;
+    if (f == 1)
+        settle_bonuses(g);
     if (f > 1 && g->settings.max_bonuses && rnd(g, BONUS_ODDS) == 0)
         make_bonus(g, LIERO_SETTLES_AT + f - 1);
     for (worm = 0; worm < LIERO_WORMS; worm++)
@@ -256,35 +289,31 @@ static void put(unsigned char *pixels, int worm, int x, int y, unsigned char col
         pixels[y * LIERO_WIDTH + 160 * worm + x] = colour;
 }
 
-/* Where a bonus is `t` frames after it shows (LIERO.EXE 0x725f): it moves by its speed; if the cell under it is one a
-   worm passes through, it gains the bonuses' gravity; and if the cell it would move into is dirt or rock, or it would
-   pass row 348, its speed turns back, 40 hundredths of it, and under 100 it stops. */
-static int bonus_row(const struct liero_game *g, const struct liero_bonus *b, int t)
+/* 0x725f: a bonus moves by its speed; if the cell under it is one a worm passes through, it gains the bonuses' gravity; and
+   if the cell it would move into is dirt or rock, or it would pass row 348, its speed turns back, 40 hundredths of it, and
+   under 100 it stops. The level is read as it is on that frame: a bonus whose ground is dug falls again. */
+int liero_move_bonus(const struct liero_game *g, struct liero_bonus *b)
 {
-    long at = (long)b->y * 65536, speed = 0;
-    int i;
-    for (i = 0; i < t && i < BONUS_FRAMES; i++) {
-        long next;
-        at += speed;
-        if (in_set(g, LIERO_SET_SOLID, cell(g, b->x, at / 65536 + 1)))
-            speed += BONUS_GRAVITY;
-        next = (at + speed) / 65536;
-        if (in_set(g, LIERO_SET_DIGGABLE, cell(g, b->x, next)) || next >= H - 1) {
-            speed = -(speed * 40 / 100);
-            if (speed > -100 && speed < 100)
-                speed = 0;
-        }
+    long next;
+    b->y += b->vy;
+    if (in_set(g, LIERO_SET_SOLID, cell(g, b->x, b->y / 65536 + 1)))
+        b->vy += BONUS_GRAVITY;
+    next = (b->y + b->vy) / 65536;
+    if (in_set(g, LIERO_SET_DIGGABLE, cell(g, b->x, next)) || next >= H - 1) {
+        b->vy = -(b->vy * 40 / 100);
+        if (b->vy > -100 && b->vy < 100)
+            b->vy = 0;
     }
-    return (int)(at / 65536);
+    return --b->time < 1;
 }
 
 /* A bonus in a viewport that starts at (vx, vy), as 0x875d draws it: its kind's picture, one of LIERO.CHR's small ones,
    7 x 7, a column after the other, then the shadow, two left and three down of it, on dark cells alone. Not drawn: the
-   weapon's name an option writes over a box, and the blinking of a bonus near its end. */
-static void draw_bonus(const struct liero_game *g, unsigned char *pixels, int view, const struct liero_bonus *b, int row,
-                       int vx, int vy)
+   weapon's name an option (LIERO.DAT's byte 17) writes over a box. */
+static void draw_bonus(const struct liero_game *g, unsigned char *pixels, int view, const struct liero_bonus *b, int vx,
+                       int vy)
 {
-    int left = b->x - 3 - vx, top = row - 3 - vy, x, y;
+    int left = b->x - 3 - vx, top = (int)(b->y / 65536) - 3 - vy, x, y;
     const unsigned char *picture;
     size_t at = SMALL_PICTURES + (size_t)g->ds[DS_BONUS_PICTURE + b->kind] * 49;
     if (g->chr.size < at + 49)
@@ -309,12 +338,13 @@ static void draw_bonus(const struct liero_game *g, unsigned char *pixels, int vi
 /* What shows where a bonus appears, `t` frames after, in a viewport that starts at (vx, vy): an animated object (made at
    0x233e, drawn and stepped at 0x8a82), a few 16 x 16 sprites one after the other, each for a few frames, put where the
    bonus was made, not where it has fallen to. A pixel of it goes only over what is behind everything: the dark colours
-   0xa0..0xa7, or a colour under 7 (0x11398). It is drawn after the bonuses, so a box stands in front of it. */
+   0xa0..0xa7, or a colour under 7 (0x11398). It is drawn after the bonuses, so a box stands in front of it. This is for
+   the steps while the bars load; in the settled game it is one of the animated objects of liero_fire.c. */
 static void draw_appearing(const struct liero_game *g, unsigned char *pixels, int view, const struct liero_bonus *b, int t,
                            int vx, int vy)
 {
     int stays = g->ds[DS_OBJECT_DELAY + APPEARING] + 1, last = g->ds[DS_OBJECT_LAST + APPEARING];
-    int sprite, left = b->x - 8 - vx, top = b->y - 8 - vy, x, y;
+    int sprite, left = b->x - 8 - vx, top = (int)(b->y / 65536) - 8 - vy, x, y;
     if (t < 0 || t >= stays * (last + 1))
         return;
     sprite = g->ds[DS_OBJECT_PICTURE + APPEARING] + t / stays;
@@ -337,24 +367,29 @@ static void draw_appearing(const struct liero_game *g, unsigned char *pixels, in
 void liero_draw_early_bonuses(const struct liero_game *g, unsigned char pixels[LIERO_PIXELS], unsigned long gs)
 {
     const struct liero_settled *s = &g->settled;
-    int view, i, x, y;
+    int view, i, x, y, t, places = liero_bonus_places(g);
     if (!s->ready)
         return;
     for (view = 0; view < LIERO_WORMS; view++) {
-        for (i = 0; i < s->bonuses; i++) {
+        for (i = 0; i < places; i++) {
             const struct liero_bonus *b = &s->bonus[i];
-            if ((int)gs < b->at)
+            if (b->kind == 0 || (int)gs < b->at)
                 continue;
-            for (y = b->y - 8; y < 158; y++) /* the whole strip under it, wherever it has been */
+            for (y = (int)(b->y / 65536) - 8; y < 158; y++) /* the whole strip under it, wherever it has been */
                 for (x = b->x - 8; x <= b->x + 7; x++)
                     if (x >= 0 && x < W && y >= 0)
                         put(pixels, view, x, y, s->base[(long)y * W + x]);
         }
-        for (i = 0; i < s->bonuses; i++)
-            if ((int)gs >= s->bonus[i].at)
-                draw_bonus(g, pixels, view, &s->bonus[i], bonus_row(g, &s->bonus[i], (int)gs - s->bonus[i].at), 0, 0);
-        for (i = 0; i < s->bonuses; i++)
-            draw_appearing(g, pixels, view, &s->bonus[i], (int)gs - s->bonus[i].at, 0, 0);
+        for (i = 0; i < places; i++)
+            if (s->bonus[i].kind > 0 && (int)gs >= s->bonus[i].at) {
+                struct liero_bonus b = s->bonus[i]; /* as it was made: it is moved for good at the first settled frame */
+                for (t = b.at; t < (int)gs; t++)
+                    liero_move_bonus(g, &b);
+                draw_bonus(g, pixels, view, &b, 0, 0);
+            }
+        for (i = 0; i < places; i++)
+            if (s->bonus[i].kind > 0)
+                draw_appearing(g, pixels, view, &s->bonus[i], (int)gs - s->bonus[i].at, 0, 0);
     }
 }
 
@@ -531,13 +566,11 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
             for (x = 0; x < 158; x++)
                 pixels[y * LIERO_WIDTH + 160 * view + x] = (unsigned char)level_at(g, f, vx[view] + x, vy[view] + y);
         liero_fire_unchanged(g, pixels, view, vx[view], vy[view]);
-        for (i = 0; i < s->bonuses; i++) {
-            int t = LIERO_SETTLES_AT - 1 + f - s->bonus[i].at;
-            if (t >= 0)
-                draw_bonus(g, pixels, view, &s->bonus[i], bonus_row(g, &s->bonus[i], t), vx[view], vy[view]);
+        for (i = 0; i < liero_bonus_places(g); i++) { /* 0x87b0: near its end a bonus blinks, two frames of four */
+            const struct liero_bonus *b = &s->bonus_drawn[i];
+            if (b->kind > 0 && (b->time > BONUS_BLINKS || ((LIERO_SETTLES_AT + f) & 3) > 1))
+                draw_bonus(g, pixels, view, b, vx[view], vy[view]);
         }
-        for (i = 0; i < s->bonuses; i++)
-            draw_appearing(g, pixels, view, &s->bonus[i], LIERO_SETTLES_AT - 1 + f - s->bonus[i].at, vx[view], vy[view]);
         liero_fire_draw(g, pixels, view, vx[view], vy[view]);
         for (worm = LIERO_WORMS - 1; worm >= 0; worm--) /* the second worm first (0x94aa), each after its sight */
             if (f >= s->shown[worm]) {

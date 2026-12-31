@@ -3,7 +3,7 @@
    stepped up or down, the aim turns, the jump key is read, then friction, walls, gravity and the move, the sight of the
    weapon held, and last the keys left and right, which walk or, with the change key down, change the weapon held. So a
    jump moves the worm on its own frame, and a direction on the next one.
-   Not done here: the rope, firing and changing weapon (liero_fire.c), digging, a bonus picked up, damage. */
+   Not done here: the rope, firing, changing weapon and a bonus picked up (liero_fire.c), digging, damage. */
 
 #include "liero_game.h"
 
@@ -201,6 +201,8 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
             count[LEFT] = blocked(g, nx, ny, LEFT);
         }
     }
+
+    liero_take_bonuses(g, worm); /* 0x2c5d */
 
     turn_aim(w, held(keys, k[KEY_UP]), held(keys, k[KEY_DOWN]));
 
