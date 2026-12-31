@@ -236,6 +236,7 @@ void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsign
     int worm, f = (int)frame;
     if (!s->ready)
         return;
+    s->fire.work = 0;
     if (f > 1 && g->settings.max_bonuses && rnd(g, BONUS_ODDS) == 0)
         make_bonus(g, LIERO_SETTLES_AT + f - 1);
     for (worm = 0; worm < LIERO_WORMS; worm++)
@@ -429,6 +430,7 @@ static void draw_sight(struct liero_game *g, unsigned char *pixels, int view, in
     const struct liero_arm *a = &g->settled.fire.arm[worm];
     if (!a->gun[a->held].loaded || g->ds[LIERO_DS_WEAPON_SIGHT + a->gun[a->held].type] != 1) /* 0x958b */
         return;
+    g->settled.fire.work += (long)LIERO_WORK_SIGHT * steps;
     for (i = 0; i < steps; i++) {
         over += dx > dy ? dy : dx;
         if (dx > dy)

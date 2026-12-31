@@ -124,6 +124,19 @@ struct liero_choice {
 #define LIERO_NOT_YET 0x7fffffff
 #define LIERO_KEY_LAG 2 /* a step shows what the keys of this many steps before it did (measured on the references) */
 
+/* The original draws a frame, waits for the screen's retrace (0xa2d9) and shows it: a frame whose work is longer than a
+   step misses that retrace, and shows a step later, as everything after it. The keys go on with the steps.
+   A frame where nothing is fired is counted roughly, in thousands: the buffer cleared (0x11763) 16 and copied to the
+   screen (0x11740) 16, the level in the two viewports (0x10338) 27, the tables of objects gone through empty 26, the map
+   (0xa1cf) 39, the worms and their shadows (0x1056f, 0x10ac4) 30, their moves 8, the texts and bars under the viewports 18,
+   the rest a few. What a shot adds is counted as it happens (struct liero_fire's work; the T_ numbers of liero_fire.c).
+   On the public clocks the longest frame shown in time comes to 545 thousand and the shortest late one to 609
+   (clock-change-1's step 1150, clock-change-5's 1085: a SHOTGUN's pellets all going off at once), a step being 571. */
+#define LIERO_WORK_STEP 570720L /* instructions in a step (liero_level.c) */
+#define LIERO_WORK_FRAME 185000L /* those of a frame where nothing is fired */
+#define LIERO_WORK_SIGHT 70      /* a cell of a weapon's sight drawn in a viewport (0x10c87), */
+#define LIERO_WORK_LOOK 125      /* and one looked at for where it ends (0x3d38) */
+
 /* A worm as it moves: its place and speed in 65536ths of a cell, its aim in 65536ths of a 128th of a turn. */
 struct liero_worm {
     long x, y, vx, vy;
@@ -192,6 +205,7 @@ struct liero_fire {
     short pending[LIERO_LEVEL_CELLS]; /* a cell the frame changed after the level was drawn: what the screen shows (-1: none) */
     int dirty[LIERO_DIRTY], dirtied;
     int frame; /* the settled game's frame */
+    long work; /* what the frame has cost the original so far, in instructions, beyond LIERO_WORK_FRAME */
     int health_shown[LIERO_WORMS]; /* the health the frame's bars show: as it was before the objects moved */
     int text_on[LIERO_WORMS];      /* the blinking "Reloading..." is on the screen */
     unsigned char text_under[LIERO_WORMS][5 * 100]; /* the rows it covers outside the weapon's bar */
@@ -256,6 +270,9 @@ struct liero_game {
     int view[LIERO_WORMS][2];                 /* where each worm's viewport starts on the level: x, y */
     struct liero_settled settled;
     unsigned char keys_past[LIERO_KEY_LAG][LIERO_KEYS]; /* the keys of the last steps of the game, in turn */
+    unsigned long late;                 /* steps the game's frames are behind, for those that took more than one */
+    unsigned long waits;                /* steps until the frame made shows (0: it does) */
+    unsigned char made[LIERO_PIXELS];   /* that frame */
 };
 
 /* liero_settle.c: a cell of the level as the original reads it, the rows above its top included. */

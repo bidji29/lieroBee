@@ -89,8 +89,80 @@
 #define D_FILLS 0x137d       /* and how many */
 #define D_MODE 0x1387        /* bit 0: the second way of filling */
 
+/* How long the original's frame takes, in instructions (the DOS machine of the references runs 40000 a millisecond, see
+   liero_level.c): what its loops do for each thing below, counted on their disassembly along the way they most often go
+   (a call and what it calls included). What every frame does whatever happens in it is LIERO_WORK_FRAME (liero_game.h). */
+#define T_DRAW 33            /* 0x1ab94: a random number */
+#define T_SLOT 9             /* 0x13096, 0x12eef, 0x135bd: a slot found taken, looking for a free one */
+#define T_NOBJ 240           /* 0x12ee6: a light object made */
+#define T_NOBJ_ANGLE 260     /* 0x1308d: and along an angle */
+#define T_NOBJ_MOVE 165      /* 0x54a9: moved, */
+#define T_NOBJ_BOUNCE 85     /* its bounces looked for, */
+#define T_NOBJ_HARM 180      /* and the worms it may hurt */
+#define T_NOBJ_PIXEL 90      /* 0x9133: drawn as a pixel, or a picture, its pixels apart */
+#define T_NOBJ_PICTURE 180
+#define T_PIXEL 24           /* 0x11158, 0x111da: a pixel written in a viewport */
+#define T_BULLET 420         /* 0x60d4: a bullet moved once */
+#define T_BULLET_DRAWN 100   /* 0x8cb6 */
+#define T_CONE 8000          /* 0x10716: the fire cone, in the two viewports */
+#define T_SPECK 220          /* 0xa0b3, 0x73a6 */
+#define T_SPECK_MADE 60      /* 0x2351 */
+#define T_PUFF_DRAWN 190     /* 0x8aa0: a puff's picture, its pixels apart */
+#define T_PUFF 150           /* 0x135b4: a puff made */
+#define T_REACH 25           /* 0x137c2: a worm looked for within reach, */
+#define T_HURT 300           /* and found */
+#define T_BLOOD 60           /* 0x13aef: a speck of its blood, the object apart */
+#define T_SCAN 13            /* 0x13fb9, 0x14659: a slot looked at for an object the explosion pushes, */
+#define T_SCAN_TAKEN 11      /* one that is taken */
+#define T_COLUMN 20          /* 0x148fc: a column of the cells that may throw debris, */
+#define T_CELL 38            /* a cell of it, */
+#define T_DIRT 4             /* one of dirt, */
+#define T_THROWN 22          /* and one thrown */
+#define T_SHADE_COLUMN 36    /* 0x14a64: a column shaded again, */
+#define T_SHADE_CELL 53      /* a cell of it, */
+#define T_SHADE_DARK 35      /* a dark one, */
+#define T_SHADE_SHADED 38    /* a shaded one */
+#define T_DENT_CELL 23       /* 0x11ac4: a cell of a dent, */
+#define T_DENT_FILLED 46     /* one that may be filled, */
+#define T_DENT_EDGE 60       /* one of its edge */
+
+static void spend(struct liero_game *g, long instructions)
+{
+    g->settled.fire.work += instructions;
+}
+
+/* A picture `w` wide and `h` high put in the two viewports at (x, y) of the level (0x11398, 0x112d4, 0x1121f): nothing but
+   the test when it is off the viewport, else a turn of the loop for each pixel, a longer one for one that is not 0 and in
+   view. `down`: its pixels go down first. */
+static void spend_picture(struct liero_game *g, const unsigned char *p, int w, int h, int down, long x, long y)
+{
+    int view, i, j;
+    for (view = 0; view < LIERO_WORMS; view++) {
+        long left = x - g->settled.fire.view_x[view], top = y - g->settled.fire.view_y[view], n = 14;
+        if (left <= 157 && top <= 157 && left + w >= 0 && top + h >= 0) {
+            n = 45;
+            for (j = 0; j < h && top + j <= 157; j++) {
+                if (top + j < 0) {
+                    n += 8;
+                    continue;
+                }
+                n += 10;
+                for (i = 0; i < w; i++) {
+                    if (left + i > 157) {
+                        n += 8;
+                        break;
+                    }
+                    n += left + i < 0 ? 7 : p[down ? i * h + j : j * w + i] ? 19 : 12;
+                }
+            }
+        }
+        spend(g, n);
+    }
+}
+
 static unsigned rnd(struct liero_game *g, unsigned n)
 {
+    spend(g, T_DRAW);
     g->seed = g->seed * 0x08088405u + 1u;
     return (unsigned)(((uint64_t)g->seed * n) >> 32);
 }
@@ -201,6 +273,7 @@ static void shade(struct liero_game *g, int px, int py, int radius)
     if (!g->settings.shadows)
         return;
     for (x = px - radius; x <= px + radius; x++) {
+        spend(g, T_SHADE_COLUMN);
         if (x < 0 || x >= W)
             continue;
         for (y = py - radius; y <= py + radius; y++) {
@@ -209,6 +282,7 @@ static void shade(struct liero_game *g, int px, int py, int radius)
                 continue;
             c = g->level[y * W + x];
             n = liero_cell(g, x + 3, y - 3);
+            spend(g, T_SHADE_CELL + (in_set(g, LIERO_SET_DARK, c) ? T_SHADE_DARK : c >= 0xa4 && c <= 0xa7 ? T_SHADE_SHADED : 0));
             if (in_set(g, LIERO_SET_DARK, c) && in_set(g, LIERO_SET_DIGGABLE, n))
                 set_cell(g, x, y, c + 4);
             else if (c >= 0xa4 && c <= 0xa7 && in_set(g, LIERO_SET_DIGGABLE, ~n))
@@ -234,6 +308,7 @@ static void dent(struct liero_game *g, int x0, int y0, int mask, int fill)
             if (x < 0 || x >= W)
                 continue;
             c = g->level[y * W + x];
+            spend(g, T_DENT_CELL + (m == 6 ? T_DENT_FILLED : m == 1 ? T_DENT_EDGE : 0));
             if (m == 6) {
                 if (in_set(g, LIERO_SET_ANY_DIRT, c))
                     set_cell(g, x, y, g->sprites[fill * 256 + (y & 15) * 16 + (x & 15)]);
@@ -259,6 +334,7 @@ static void make_nobj(struct liero_game *g, int type, int colour, long x, long y
     int t = type & 0x7f, i = 0, jitter = tword(g, N_JITTER, t);
     while (i < LIERO_NOBJECTS - 1 && f->nobj[i].type != 0)
         i++;
+    spend(g, (long)T_SLOT * i + (angle >= 0 ? T_NOBJ_ANGLE : T_NOBJ));
     o = &f->nobj[i];
     o->type = type;
     o->x = with_hi(o->x, x);
@@ -293,6 +369,7 @@ static void make_speck(struct liero_game *g, long x, long y, long vx, long vy)
     int i = 0;
     while (i < LIERO_PARTS - 1 && f->part[i].colour > 0)
         i++;
+    spend(g, (long)T_SLOT * i + T_SPECK_MADE);
     p = &f->part[i];
     p->colour = 0x50 + (int)rnd(g, 2);
     p->x = with_hi(p->x, x);
@@ -338,6 +415,7 @@ void liero_fire_specks(struct liero_game *g, unsigned char *pixels, const int vx
         struct liero_part *p = &f->part[i];
         if (p->colour <= 0)
             continue;
+        spend(g, T_SPECK);
         for (view = 0; view < LIERO_WORMS; view++) {
             long x = hi(p->x) - vx[view], y = hi(p->y) - vy[view];
             put(pixels, view, x, y, p->colour);
@@ -406,6 +484,7 @@ static void move_nobj(struct liero_game *g, struct liero_nobj *o)
     int t = o->type & 0x7f, remove = 0, bounced = 0, frames;
     long nx, ny, bounce = tbyte(g, N_BOUNCE, t);
     int count = LIERO_SETTLES_AT + g->settled.fire.frame;
+    spend(g, T_NOBJ_MOVE + (bounce > 0 ? T_NOBJ_BOUNCE : 0) + (tbyte(g, N_HARM, t) > 0 ? T_NOBJ_HARM : 0));
     o->x = wrap(o->x + o->vx);
     o->y = wrap(o->y + o->vy);
     if (bounce > 0) {
@@ -485,7 +564,7 @@ static void make_sobj(struct liero_game *g, int type, int x, int y)
     while (i < LIERO_SOBJECTS - 1 && f->sobj[i].type > 0)
         i++;
     s = &f->sobj[i];
-    i = 0;
+    spend(g, (long)T_SLOT * i + T_PUFF);
     /* (With the sound on a puff draws once more here, and a worm it hurts twice more. The sound's setup, LIERO.EXE 0x1960..
        0x1a12, writes 0 to ds:0x4b8 when it finds no sound card or driver; the references' machine has none, which the
        four public UZI clocks agree with: a draw here shifts every later frame.) */
@@ -501,9 +580,17 @@ static void make_sobj(struct liero_game *g, int type, int x, int y)
     if (tbyte(g, S_DAMAGE, t) == 0)
         return;
     range = tbyte(g, S_RANGE, t);
+    spend(g, (long)T_SCAN * (LIERO_BULLETS + LIERO_NOBJECTS)); /* 0x13fb9, 0x14659: every slot is looked at */
+    for (i = 0; i < LIERO_NOBJECTS; i++)
+        if (f->nobj[i].type != 0)
+            spend(g, T_SCAN_TAKEN);
+    for (i = 0; i < LIERO_BULLETS; i++)
+        if (f->bullet[i].type != 0)
+            spend(g, T_SCAN_TAKEN);
     for (i = 0; i < LIERO_WORMS; i++) { /* a worm within reach is pushed, hurt, and bleeds */
         struct liero_worm *w = &g->settled.worm[i];
         long wx = hi(w->x), wy = hi(w->y);
+        spend(g, T_REACH);
         if (w->alive && wx < x + range && wx > x - range && wy < y + range && wy > y - range) {
             long blow = tlong(g, S_BLOW, t), tx = range - magnitude(wx - x), ty = range - magnitude(wy - y), strength, k, n;
             if (magnitude(w->vx) < 0x20000)
@@ -511,11 +598,13 @@ static void make_sobj(struct liero_game *g, int type, int x, int y)
             if (magnitude(w->vy) < 0x20000)
                 w->vy += wy > y ? blow * ty : wy < y ? -blow * ty : 0;
             strength = (long)((uint32_t)(tx + ty) >> 1);
+            spend(g, T_HURT);
             if (w->health > 0) {
                 w->health -= (int)(tbyte(g, S_DAMAGE, t) * strength / range);
                 n = g->settings.blood * strength / 100;
                 for (k = 1; k <= n; k++) {
                     int angle = (int)rnd(g, 0x80);
+                    spend(g, T_BLOOD);
                     make_nobj(g, 7, 0, wx, wy, w->vx / 3, w->vy / 3, angle);
                 }
             }
@@ -523,14 +612,20 @@ static void make_sobj(struct liero_game *g, int type, int x, int y)
     }
     {
         int h = range >> 1, dx, dy, dent_kind = tbyte(g, S_DENT, t);
-        for (dx = -h; dx <= h; dx++)
+        for (dx = -h; dx <= h; dx++) {
+            spend(g, T_COLUMN + (2L * h + 1) * T_CELL);
             for (dy = -h; dy <= h; dy++) {
                 int c = liero_cell(g, x + dx, y + dy);
-                if (in_set(g, LIERO_SET_ANY_DIRT, c) && rnd(g, 8) == 0) {
+                if (!in_set(g, LIERO_SET_ANY_DIRT, c))
+                    continue;
+                spend(g, T_DIRT);
+                if (rnd(g, 8) == 0) {
                     int angle = (int)rnd(g, 0x80);
+                    spend(g, T_THROWN);
                     make_nobj(g, 3, c, x + dx, y + dy, 0, 0, angle);
                 }
             }
+        }
         if (dent_kind > 0) {
             int mask = tbyte(g, D_MASK, dent_kind);
             int fill = tbyte(g, D_FILL, dent_kind) + (int)rnd(g, (unsigned)tbyte(g, D_FILLS, dent_kind));
@@ -666,6 +761,7 @@ static int move_bullet(struct liero_game *g, struct liero_bullet *b)
 {
     int type = b->type, explode = 0, w;
     long nx, ny, ox, oy;
+    spend(g, T_BULLET);
     b->x = wrap(b->x + b->vx);
     b->y = wrap(b->y + b->vy);
     nx = hi(b->x + b->vx);
@@ -763,6 +859,9 @@ void liero_fire_objects(struct liero_game *g, int frame)
             f->view_y[w] = f->view_y[w] < 0 ? 0 : f->view_y[w] > 192 ? 192 : f->view_y[w];
         }
     }
+    for (i = 0; i < LIERO_WORMS; i++)
+        if (g->settled.worm[i].alive && f->arm[i].shooting && tbyte(g, DS_FIRE_CONE, f->arm[i].gun[f->arm[i].held].type) > 0)
+            spend(g, T_CONE);
     /* the puffs: drawn, then a frame older */
     memcpy(f->sdrawn, f->sobj, sizeof(f->sobj));
     for (i = 0; i < LIERO_SOBJECTS; i++) {
@@ -770,6 +869,13 @@ void liero_fire_objects(struct liero_game *g, int frame)
         int t = s->type & 0x7f;
         if (s->type == 0)
             continue;
+        spend(g, T_PUFF_DRAWN);
+        if (s->frame + tbyte(g, S_SPRITE, t) < LIERO_SPRITES) {
+            const unsigned char *p = g->sprites + (s->frame + tbyte(g, S_SPRITE, t)) * 256;
+            spend_picture(g, p, 16, 16, 0, s->x, s->y);
+            if (g->settings.shadows && tbyte(g, S_NO_SHADOW, t) == 0)
+                spend_picture(g, p, 16, 16, 0, s->x - 3, s->y + 3);
+        }
         if (--s->delay < 0) {
             s->delay = tbyte(g, S_DELAY, t);
             if (++s->frame > tbyte(g, S_LAST, t))
@@ -781,6 +887,8 @@ void liero_fire_objects(struct liero_game *g, int frame)
     for (i = 0; i < LIERO_BULLETS; i++) {
         struct liero_bullet *b = &f->bullet[i];
         int moves = 0;
+        if (b->type != 0)
+            spend(g, T_BULLET_DRAWN);
         while (b->type != 0) { /* 0x723f: a bullet of the fast kind goes through its move again */
             if (!move_bullet(g, b))
                 b->type = 0;
@@ -792,8 +900,20 @@ void liero_fire_objects(struct liero_game *g, int frame)
        is drawn and moved in the same frame */
     for (i = 0; i < LIERO_NOBJECTS; i++) {
         f->ndrawn[i] = f->nobj[i];
-        if (f->nobj[i].type != 0)
+        if (f->nobj[i].type != 0) {
+            const struct liero_nobj *o = &f->nobj[i];
+            int t = o->type & 0x7f, picture = o->cur + tbyte(g, N_SPRITE, t);
+            if (tbyte(g, N_SPRITE, t) == 0)
+                spend(g, T_NOBJ_PIXEL + 2 * T_PIXEL);
+            else if (g->chr.size >= SMALL_PICTURES + (size_t)(picture + 1) * 49) {
+                const unsigned char *p = g->chr.data + SMALL_PICTURES + (size_t)picture * 49;
+                spend(g, T_NOBJ_PICTURE);
+                spend_picture(g, p, 7, 7, 1, hi(o->x) - 3, hi(o->y) - 3);
+                if (g->settings.shadows)
+                    spend_picture(g, p, 7, 7, 1, hi(o->x) - 6, hi(o->y));
+            }
             move_nobj(g, &f->nobj[i]);
+        }
     }
     for (i = 0; i < LIERO_WORMS; i++) /* 0xbf09: a shake dies down by 4000 a frame (in 65536ths) */
         if (hi(f->shake[i]) > 0)

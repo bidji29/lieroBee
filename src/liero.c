@@ -138,12 +138,20 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
             liero_settle(game);
         }
         /* The keys of LIERO_KEY_LAG steps ago are the ones this step's screen shows. */
-        if (gs >= LIERO_SETTLES_AT) {
-            liero_settled_frame(game, gs - LIERO_SETTLES_AT + 1, game->keys_past[gs % LIERO_KEY_LAG]);
+        if (game->waits > 0) { /* the frame made on an earlier step is not shown yet: the original is still at it */
+            game->late++;
+            if (--game->waits == 0)
+                memcpy(pixels, game->made, LIERO_PIXELS);
+        } else if (gs >= LIERO_SETTLES_AT) {
+            unsigned long frame = gs - game->late - LIERO_SETTLES_AT + 1;
+            memcpy(game->made, pixels, LIERO_PIXELS);
+            liero_settled_frame(game, frame, game->keys_past[gs % LIERO_KEY_LAG]);
             /* The drawing reads the table of keys again (0x999b), later in the frame than the worms' moves, and finds
                there the keys of the step after theirs: measured on the references, as LIERO_KEY_LAG is. */
-            liero_draw_settled(game, pixels, gs - LIERO_SETTLES_AT + 1,
-                               game->keys_past[(gs + LIERO_KEY_LAG - 1) % LIERO_KEY_LAG]);
+            liero_draw_settled(game, game->made, frame, game->keys_past[(gs + LIERO_KEY_LAG - 1) % LIERO_KEY_LAG]);
+            game->waits = (unsigned long)((LIERO_WORK_FRAME + game->settled.fire.work) / LIERO_WORK_STEP);
+            if (game->waits == 0)
+                memcpy(pixels, game->made, LIERO_PIXELS);
         } else
             liero_draw_early_bonuses(game, pixels, gs);
         memcpy(game->keys_past[gs % LIERO_KEY_LAG], keys, LIERO_KEYS);
@@ -151,7 +159,7 @@ int liero_step(struct liero_game *game, const unsigned char keys[LIERO_KEYS], un
             liero_draw_loading(game, pixels, length);
             game->loading_drawn = length;
         }
-        liero_game_palette(game, gs, palette);
+        liero_game_palette(game, gs - game->late - (game->waits > 0), palette); /* turned as the frame is shown */
     } else if (game->phase == LIERO_PHASE_WEAPONS && game->frame > game->enter_frame) {
         unsigned long since = game->frame - game->enter_frame;
         if (since >= MENU_LEAVES) {

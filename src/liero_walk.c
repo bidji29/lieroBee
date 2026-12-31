@@ -171,6 +171,7 @@ static void look(struct liero_game *g, int worm)
              cy >= 0 && cy < LIERO_LEVEL_H && ++steps < 4096);
     w->sight_x = cx;
     w->sight_y = cy;
+    g->settled.fire.work += (long)LIERO_WORK_LOOK * (steps + 1);
 }
 
 void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_KEYS])
