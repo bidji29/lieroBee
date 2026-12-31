@@ -25,14 +25,20 @@
    before that frame (VGA mode 13h; the capture gives keys at a frame's start, tools/capture/), and the keyboard
    controller hands a byte over BYTE_WAIT (0.3 ms) later (DOSBox's keyboard.cpp). A key of the extended block (the
    arrows, right Ctrl...) is two bytes, so it is there another BYTE_WAIT later. LISTS_AT: the first list's drawing
-   begins, the seven swinging colours turned (0x119a9, port waits included) and two copies of 20000 bytes done. A key
-   read before it is there is as it was the step before.
-   All counted by hand, none tuned to the references. It is tight: some passes of the public scripts come within about a
-   hundred instructions of KEY_AT, and what the machine's other interrupts take is not counted. */
+   begins, the seven swinging colours turned (0x119a9, port waits included) and two copies of 20000 bytes done. After
+   each of the first FADE_WAITS retraces the whole palette is written first (0xb4f0 calls 0x1147a), FADE_WRITE more. A
+   key read before it is there is as it was the step before.
+   What the pass spends is counted by running LIERO.EXE's own loop (0xb4eb to the keys' tests) in an interpreter, and
+   nothing here is tuned to the references. It is tight: some passes of the public scripts come within about a hundred instructions of KEY_AT, and
+   what the machine's other interrupts take is not counted. */
 #define KEY_AT 59030L
 #define BYTE_WAIT 12000L
-#define LISTS_AT 12350L
-#define SEEN_LATE 26L   /* the retrace is seen half a turn of the wait late on average (21), the first key tested (5) */
+#define LISTS_AT 12347L  /* with the four instructions before the first key's test, and four of the first line's own */
+#define WORM_TESTED 38L  /* from a worm's first key test, no key down, to the next worm's list */
+#define WORM_SKIPPED 10L /* a worm that is done */
+#define FADE_WAITS 33
+#define FADE_WRITE 47633L
+#define SEEN_LATE 21L   /* the retrace is seen half a turn of the wait late on average */
 #define COLOUR_CODE 12L /* "Randomize" is drawn from a text that begins with a code for its colour */
 
 /* The black screen, then the fade-in, that the lists come with. In steps from the first black one, which comes this many
@@ -85,6 +91,7 @@ void liero_weapons_begin(struct liero_game *g)
     int worm;
     memset(g->choice, 0, sizeof(g->choice));
     memset(g->keys_seen, 0, sizeof(g->keys_seen));
+    g->weapons_waits = 0;
     /* NEW GAME first draws the way each worm faces (0xf222), then comes to this screen. */
     for (worm = 0; worm < LIERO_WORMS; worm++)
         g->faces_right[worm] = rnd(g, 100) <= 50;
@@ -110,11 +117,10 @@ int liero_weapons_shown(const struct liero_game *g, struct liero_choice *shown)
 
 /* What one line of a list costs the original, in instructions: the text's width taken (0x120a3), then the text drawn
    twice, its shadow first (0x11779, each letter 0x11676), or, on the selected line, a bar (0x11118) and the text once;
-   and what the screen's own code does round those calls, more for a weapon's line than for Randomize and DONE!. */
-static long line_cost(const struct liero_game *g, const unsigned char *s, int length, int weapon, int selected)
+   and what the screen's own code does `around` those calls, more for a weapon's line than for Randomize and DONE!. */
+static long line_cost(const struct liero_game *g, const unsigned char *s, int length, long around, int selected)
 {
-    long around = weapon ? (selected ? 79 : 85) : (selected ? 49 : 50);
-    long text = 29, width = 3;
+    long text = 27, width = 3;
     int i, p;
     for (i = 0; i < length; i++) {
         const unsigned char *letter = g->ds + LIERO_DS_FONT + 64 * ((s[i] - 2) & 255);
@@ -123,18 +129,18 @@ static long line_cost(const struct liero_game *g, const unsigned char *s, int le
             text += letter[p] != 0;
         width += letter[63];
     }
-    return around + 29 + 19 * length + (selected ? 36 + 7 * width + text : 2 * text);
+    return around + 27 + 22 * length + (selected ? 36 + 7 * width + text : 2 * text);
 }
 
 static long list_cost(const struct liero_game *g, const struct liero_choice *c, int worm)
 {
     int row = c->row[worm], slot;
-    long cost = COLOUR_CODE + line_cost(g, (const unsigned char *)"Randomize", 9, 0, row == 0) +
-                line_cost(g, (const unsigned char *)"DONE!", 5, 0, row == 6);
+    long cost = COLOUR_CODE + line_cost(g, (const unsigned char *)"Randomize", 9, row == 0 ? 46 : 49, row == 0) +
+                line_cost(g, (const unsigned char *)"DONE!", 5, 51, row == 6);
     for (slot = 1; slot <= 5; slot++) {
         const unsigned char *name =
             g->ds + LIERO_DS_WEAPON_NAMES + 14 * g->ds[LIERO_DS_WEAPON_TYPE + c->place[worm][slot - 1]];
-        cost += line_cost(g, name + 1, name[0] > 13 ? 13 : name[0], 1, row == slot);
+        cost += line_cost(g, name + 1, name[0] > 13 ? 13 : name[0], row == slot ? 78 : 83, row == slot);
     }
     return cost;
 }
@@ -175,19 +181,28 @@ static void step_weapon(struct liero_game *g, int worm, int row, int by)
 void liero_weapons_keys(struct liero_game *g, const unsigned char keys[LIERO_KEYS])
 {
     struct liero_choice *c = &g->choice[0];
+    /* when each key is tested, after the first (left, right, up, down, fire is the order), none before it being down */
+    static const unsigned char tested[] = {[KEY_LEFT] = 0, [KEY_RIGHT] = 7, [KEY_UP] = 13, [KEY_DOWN] = 20, [KEY_FIRE] = 26};
     long at = LISTS_AT + SEEN_LATE;
     int worm;
+    if (g->weapons_waits > 0 && g->weapons_waits <= FADE_WAITS) /* the first pass waits for no retrace */
+        at += FADE_WRITE;
+    if (g->weapons_waits <= FADE_WAITS)
+        g->weapons_waits++;
     g->choice[2] = g->choice[1];
     g->choice[1] = g->choice[0];
     for (worm = 0; worm < LIERO_WORMS; worm++) {
         const unsigned char *k = g->settings.keys[worm];
         unsigned now = 0, pressed;
         int row = c->row[worm], key;
-        if (c->done[worm])
+        if (c->done[worm]) {
+            at += WORM_SKIPPED;
             continue;
+        }
         at += list_cost(g, c, worm);
         for (key = KEY_UP; key <= KEY_FIRE; key++)
-            now |= (unsigned)down(g, keys, at, k[key]) << key;
+            now |= (unsigned)down(g, keys, at + tested[key], k[key]) << key;
+        at += WORM_TESTED;
         pressed = now & ~(unsigned)g->keys_seen[worm];
         g->keys_seen[worm] = (unsigned char)now;
         if (pressed >> KEY_LEFT & 1)

@@ -286,6 +286,7 @@ struct liero_game {
     struct liero_choice choice[3];            /* the choices after this step, and after the two steps before */
     unsigned char places[LIERO_WORMS * 5];    /* the places as the weapon screen keeps them, a worm's five after another's */
     unsigned char keys_seen[LIERO_WORMS];     /* the keys each worm found down the last time the weapon screen read them */
+    unsigned char weapons_waits;              /* the retraces the weapon screen has waited for, counted while it fades in */
     unsigned char faces_right[LIERO_WORMS];   /* the way each worm faces, drawn as NEW GAME is chosen */
     unsigned char keys_before[LIERO_KEYS];    /* the keys of the step before */
     unsigned char menu_row;                   /* the menu's selected item */
