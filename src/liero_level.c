@@ -44,19 +44,21 @@ static uint32_t clock_seed(long long start_time, unsigned ticks)
 /* The DOS machine runs 40000 instructions a millisecond and draws a step (a frame) every 14.268 ms, 570,720
    instructions; a tick lasts 65536/1193182 s. LIERO.CHR is loaded in the first tick. The level routine starts a little
    before the first frame the program shows (the 237th of the machine's life: a script's step 1): its Randomize is then 60
-   ticks and LEVEL_PHASE of a tick in, and the tick count it reads is that of the 60th. The phase is told by the shake of
-   the viewports (the level's end is a Randomize too: see shake_views): the twenty-four public clocks (menu-idle and
-   menu-keys too) allow 0.316 to 0.395 of a tick (the end of the level of clock-game-10 falls 0.016 of a tick short of a
-   tick's end with 0.30, and menu-keys' 0.095 short of the next beyond 0.395), and the black screen's time (BLACK_AFTER)
-   puts the start no later than the black palette's write, 0.372. The worms' places of clock-game-4 narrow it from below:
-   its level ends 0.019 of a tick short of the 76th tick's end with 0.344, and the original drew its random places from
-   the 76th: 0.363 to 0.372, and 0.368 is the middle. */
+   ticks and LEVEL_PHASE of a tick in, and the tick count it reads is that of the 60th. The phase is measured, not worked
+   out: the level's end is a Randomize too (see shake_views), so what the original draws at random after it, the shake of
+   the viewports and then the worms' places, tells the tick each level ended on. Two levels end close to a tick's start
+   and bound the phase from below: clock-game-4's places are those of the 76th tick, which needs 0.3633 at least, and
+   clock-death-5's too (of the 40 ticks on each side no other gives both its worms' places), which needs 0.3738. From
+   above the public scripts allow up to 0.439 (menu-keys, still on the 73rd). An earlier estimate from the black screen's
+   time (BLACK_AFTER) put the start no later than 0.372: clock-death-5 passes it by 0.002 of a tick, 0.1 ms, which is
+   not explained (the timer's interrupts, IRQ_INSTRUCTIONS, make 0.0006 of it). So the value is taken a little above the
+   lower bound, as near that estimate as the clocks let it be. */
 #define INSTRUCTIONS_A_MS 40000.0
 #define STEP_INSTRUCTIONS 570720.0
 #define STEP_MS (STEP_INSTRUCTIONS / INSTRUCTIONS_A_MS)
 #define TICK_MS (65536000.0 / 1193182.0)
 #define TICKS_AT_LOAD 0
-#define LEVEL_PHASE 0.368
+#define LEVEL_PHASE 0.376
 #define LEVEL_BEGINS_MS ((60.0 + LEVEL_PHASE) * TICK_MS)
 #define TICKS_AT_LEVEL ((unsigned)(LEVEL_BEGINS_MS / TICK_MS))
 
@@ -434,8 +436,8 @@ static unsigned long ceil_steps(double steps)
 /* The level routine ends with a Randomize of its own (LIERO.EXE 0x12d76), so what the game draws at random next
    (a worm's direction, then the shake of each worm's view, 0x75d6) depends on the clock when the level is done: the
    tick count of DOS's start, plus the ticks of the machine's life by then (LEVEL_BEGINS_MS and what the level takes). The
-   tick it falls on is told by every script's viewports (the shake offsets of all twenty-two fit LEVEL_PHASE within the window
-   given with it above). */
+   tick it falls on is told by every script's viewports and, once the game begins, by its worms' places: LEVEL_PHASE above
+   is within what they all allow. */
 
 /* A view starts at the worm's own place less 80 in the original, which moves it by four cells at most towards it: it is
    still where it started, but the shake of a new game (a worm's `shake` is 2 before the first one) moved it by
