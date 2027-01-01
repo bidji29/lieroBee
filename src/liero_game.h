@@ -160,6 +160,7 @@ struct liero_worm {
     long aim, aim_speed;
     int right;   /* it faces right */
     int walking; /* a direction is held */
+    int steering; /* it steers a MISSILE, or has not let its keys go since: it does not walk (+0xa0, turned over) */
     int jump_ready; /* the jump key has been let go since the last jump */
     int dig_ready;  /* left or right has been let go since the last dig (+0x9e) */
     int alive;      /* its hole is cut: it is there */
@@ -232,6 +233,7 @@ struct liero_fire {
     struct liero_sobj sdrawn[LIERO_SOBJECTS];
     short pending[LIERO_LEVEL_CELLS]; /* a cell the frame changed after the level was drawn: what the screen shows (-1: none) */
     int dirty[LIERO_DIRTY], dirtied;
+    int up[LIERO_WORMS]; /* each worm's up key, as the bullets find it when they move */
     int frame; /* the settled game's frame */
     long work; /* what the frame has cost the original so far, in instructions, beyond LIERO_WORK_FRAME */
     int health_shown[LIERO_WORMS]; /* the health the frame's bars show: as it was before the objects moved */
@@ -326,6 +328,12 @@ void liero_fire_init(struct liero_game *game);
 void liero_fire_worm(struct liero_game *game, int worm, int fire, int change);
 /* liero_fire.c: the change key (called from liero_walk, after the sight): the directions it takes are cleared. */
 void liero_fire_change(struct liero_game *game, int worm, int change, int *left, int *right);
+/* liero_fire.c: a worm's keys turn the bullets it steers (called from liero_walk, before its aim), and where they put its
+   viewport (0 when it has none in flight). */
+void liero_steer(struct liero_game *game, int worm, int up, int left, int right);
+int liero_steered_view(struct liero_game *game, int worm, int *x, int *y);
+/* liero_walk.c: whether these keys hold the worm's up key. */
+int liero_up(const struct liero_game *game, int worm, const unsigned char keys[LIERO_KEYS]);
 /* liero_fire.c: a worm takes two bites out of the ground where it aims (called from liero_walk). */
 void liero_dig(struct liero_game *game, int worm);
 /* liero_fire.c: a badly hurt worm loses a drop of blood now and then (called last from liero_walk). */

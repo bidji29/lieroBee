@@ -372,6 +372,8 @@ void liero_settled_frame(struct liero_game *g, unsigned long frame, const unsign
         }
     }
     liero_ropes(g);
+    for (worm = 0; worm < LIERO_WORMS; worm++) /* the bullets move after the level is drawn: as the drawing finds the keys */
+        s->fire.up[worm] = liero_up(g, worm, next);
     liero_fire_objects(g, f);
 }
 
@@ -635,7 +637,7 @@ static void draw_name(const struct liero_game *g, unsigned char *pixels, int wor
 
 /* The two viewports at `frame` frames after the worms were put (the first is 1). Until its worm is there, each walks four
    cells a frame to where the worm will be (80 up and to the left of it, but inside the level); once the worm is there
-   (its hole shows too) the viewport is on it, wherever it goes (0x763c). A worm shows in either viewport it is in. Once a
+   (its hole shows too) the viewport is on it, wherever it goes (0x763c), or on the MISSILE it steers. A worm shows in either viewport it is in. Once a
    worm has died its viewport stays where it died, and when it has a new place goes there from where the frame before left
    the viewport, shaking included, four cells a frame (0x7780). Called once a frame. */
 void liero_camera(struct liero_game *g, int f, int vx[LIERO_WORMS], int vy[LIERO_WORMS])
@@ -651,6 +653,10 @@ void liero_camera(struct liero_game *g, int f, int vx[LIERO_WORMS], int vy[LIERO
             continue;
         }
         if (f >= s->shown[worm]) {
+            if (s->worm[worm].alive && liero_steered_view(g, worm, &tx, &ty)) {
+                tx = clamp(tx, 346);
+                ty = clamp(ty, 192);
+            }
             vx[worm] = tx;
             vy[worm] = ty;
             continue;

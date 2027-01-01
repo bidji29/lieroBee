@@ -5,9 +5,8 @@
    five weapons, each with its own shots, delay and loading, and holds one (the change key and left or right: 0x3e01).
    Bullets are drawn as a pixel or as a small picture. Those rebuilt are of the plain kind (it flies on, falls, bounces or
    stops on dirt or on a worm), of the kind whose picture is turned the way it was shot (the LARPA's), of the kind that
-   gathers speed that way as it flies (the MINI ROCKETS'), and of the fast kind (the rifle's: the plain one, several times
-   a frame), with the trail and the splinters they leave. The kind its player steers (DS_PATH 2) is not: it flies on as a
-   pixel.
+   gathers speed that way as it flies (the MINI ROCKETS'), of the fast kind (the rifle's: the plain one, several times
+   a frame), and of the kind its player steers (the MISSILE's: liero_steer), with the trail and the splinters they leave.
 
    The frame's order (0xbed8): the worms (this file's liero_fire_worm, from liero_walk), then the objects, in the loops of
    0x75d6: the bonuses, the puffs, the bullets, the light objects, each drawn where it is and then moved, in the order of its slots. */
@@ -30,7 +29,8 @@
 #define DS_GRAVITY 0xac4     /* word: added to a bullet's speed down each frame it flies */
 #define DS_SHADOWED 0xb15    /* byte: 1 when a bullet casts a shadow */
 #define DS_SPEED 0xbdc       /* word: the bullet's speed, in hundredths of a cell a frame */
-#define DS_THRUST 0xc2c      /* word: what a bullet of the kind 3 gains each frame, the way it was shot, in the same */
+#define DS_THRUST 0xc2c      /* word: what a bullet of the kind 3 gains each frame, the way it was shot, in the same; for the
+                                kind 2, what its player's up key adds to the speed it goes towards */
 #define DS_SPREAD 0xc7c      /* word: the bullet's speed varies by this much each way, in 65536ths */
 #define DS_PARTS 0xccd       /* byte: bullets to a shot */
 #define DS_RECOIL 0xcf5      /* byte: how hard a shot pushes the worm back, in hundredths */
@@ -49,8 +49,10 @@
 #define DS_BLOOD 0x10dd      /* byte: the specks of blood a hit draws, at 100 percent blood */
 #define DS_COLOUR 0x11cd     /* byte: a pixel bullet's colour (less a draw of 2) */
 #define DS_FRAME 0x1104      /* word: the first picture of a bullet drawn as a sprite (-1: a pixel) */
-#define DS_PATH 0x11a5       /* byte: how a bullet goes; 1: its picture is turned the way it is shot; 3: so too, and it
-                                gathers speed that way; 4: up to eight moves a frame (type 29: until it stops) */
+#define DS_PATH 0x11a5       /* byte: how a bullet goes; 1: its picture is turned the way it is shot; 2: its player turns it
+                                as it flies; 3: as 1, and it gathers speed that way; 4: up to eight moves a frame (type
+                                29: until it stops) */
+#define STEERED 2
 #define DS_PUSHED 0xfc5      /* byte: 1 when an explosion pushes the bullet */
 #define DS_FRAMES 0x1155     /* byte: the last picture's number from the first, for one that turns as it flies */
 #define DS_TURNS_BOTH 0x117d /* byte: 0: always on to the next; otherwise the way it flies, from a picture drawn at random */
@@ -132,6 +134,12 @@
 #define T_PIXEL 24           /* 0x11158, 0x111da: a pixel written in a viewport */
 #define T_BULLET 420         /* 0x60d4: a bullet moved once */
 #define T_BULLET_THRUST 250  /* 0x6363: gathering speed, its draws apart */
+#define T_BULLET_STEERED 300 /* 0x613a: going the way its player turned it, */
+#define T_BULLET_UP 140      /* 0x61e1, 0x6282: with the up key held */
+#define T_STEER_SLOT 20      /* 0x2ec0: a slot looked at for a bullet the worm steers, */
+#define T_STEER 45           /* and one it does */
+#define T_VIEW_SLOT 20       /* 0x769f: and looked at again for where the viewport goes, */
+#define T_VIEW 32            /* and one it follows */
 #define T_BULLET_DRAWN 100   /* 0x8cb6 */
 #define T_BULLET_PICTURE 80  /* and as a picture, its pixels apart */
 #define T_CONE 8000          /* 0x10716: the fire cone, in the two viewports */
@@ -870,10 +878,68 @@ void liero_bleed(struct liero_game *g, int worm)
         make_nobj(g, 7, 0, hi(w->x), hi(w->y), w->vx, w->vy, -1);
 }
 
-/* Whether a type of bullet is drawn as a picture (see the top of this file for the kind 2). */
+/* Whether a type of bullet is drawn as a picture. */
 static int has_picture(const struct liero_game *g, int type)
 {
-    return tword(g, DS_FRAME, type) >= 0 && tbyte(g, DS_PATH, type) != 2;
+    return tword(g, DS_FRAME, type) >= 0;
+}
+
+/* The type of the bullets a worm steers: that of the weapon it holds, if its player steers them (0x2eaf, 0x768e), else 0. */
+static int steered_type(const struct liero_game *g, int worm)
+{
+    const struct liero_arm *a = &g->settled.fire.arm[worm];
+    int type = a->gun[a->held].type;
+    return tbyte(g, DS_PATH, type) == STEERED ? type : 0;
+}
+
+/* 0x2ea0..0x2fb1: while a worm holds the MISSILE, left and right turn each one it has in flight, by one angle on a frame and
+   two on the next, and the worm itself does not walk, turn round or dig (`steering`, the original's +0xa0 turned over,
+   0x3f4b). It goes on not doing so when they are gone, until up, left and right are all let go. */
+void liero_steer(struct liero_game *g, int worm, int up, int left, int right)
+{
+    struct liero_fire *f = &g->settled.fire;
+    struct liero_worm *w = &g->settled.worm[worm];
+    int type = steered_type(g, worm), i;
+    int by = ((LIERO_SETTLES_AT + f->frame + 1) & 1) + 1; /* f->frame is still the frame before */
+    if (type) {
+        spend(g, (long)T_STEER_SLOT * LIERO_BULLETS);
+        for (i = 0; i < LIERO_BULLETS; i++) {
+            struct liero_bullet *b = &f->bullet[i];
+            if (b->type != type || b->owner != worm)
+                continue;
+            spend(g, T_STEER);
+            b->colour = (b->colour + (right ? by : 0) - (left ? by : 0)) & 127;
+            w->steering = 1;
+        }
+    }
+    if (!up && !left && !right)
+        w->steering = 0;
+}
+
+/* 0x7698..0x777d: the viewport of a worm that holds the MISSILE goes with those it has in flight, to the middle of them:
+   0 when it has none. */
+int liero_steered_view(struct liero_game *g, int worm, int *x, int *y)
+{
+    struct liero_fire *f = &g->settled.fire;
+    int type = steered_type(g, worm), i;
+    long n = 0, sum_x = 0, sum_y = 0;
+    if (!type)
+        return 0;
+    spend(g, (long)T_VIEW_SLOT * LIERO_BULLETS);
+    for (i = 0; i < LIERO_BULLETS; i++) {
+        const struct liero_bullet *b = &f->bullet[i];
+        if (b->type != type || b->owner != worm)
+            continue;
+        spend(g, T_VIEW);
+        n++;
+        sum_x += hi(b->x) - 80;
+        sum_y += hi(b->y) - 80;
+    }
+    if (n == 0)
+        return 0;
+    *x = (int)(sum_x / n);
+    *y = (int)(sum_y / n);
+    return 1;
 }
 
 /* Which of its thirteen pictures shows a bullet turned the way of an angle: each is for eight of the 128 angles. */
@@ -884,7 +950,7 @@ static int turned_picture(int angle)
 }
 
 /* 0x13448..0x13576: the picture, from its type's first, that a bullet starts with, or a pixel's colour; for one that
-   gathers speed the angle itself, which its moves need. */
+   gathers speed or is steered the angle itself, which its moves need. */
 static int first_picture(struct liero_game *g, int type, int angle)
 {
     int frames = tbyte(g, DS_FRAMES, type);
@@ -892,7 +958,7 @@ static int first_picture(struct liero_game *g, int type, int angle)
         return tbyte(g, DS_COLOUR, type) - (int)rnd(g, 2);
     if (tbyte(g, DS_PATH, type) == 1)
         return turned_picture(angle);
-    if (tbyte(g, DS_PATH, type) == 3)
+    if (tbyte(g, DS_PATH, type) == 3 || tbyte(g, DS_PATH, type) == STEERED)
         return angle;
     if (tbyte(g, DS_PATH, type) == 0 && tbyte(g, DS_TURNS_BOTH, type) == 1)
         return (int)rnd(g, frames > 0 ? (unsigned)frames + 1 : 2);
@@ -903,7 +969,10 @@ static int first_picture(struct liero_game *g, int type, int angle)
 static const unsigned char *bullet_picture(const struct liero_game *g, const struct liero_bullet *b)
 {
     size_t at;
-    int picture = tbyte(g, DS_PATH, b->type) == 3 ? turned_picture(b->colour) : b->colour; /* 0x8d47 */
+    int path = tbyte(g, DS_PATH, b->type);
+    int picture = path == 3 ? turned_picture(b->colour) : b->colour; /* 0x8d47 */
+    if (path == STEERED) /* 0x8d20: one of sixteen, all round */
+        picture = ((b->colour + 4) / 8) & 15;
     if (!has_picture(g, b->type))
         return NULL;
     at = SMALL_PICTURES + (size_t)(tword(g, DS_FRAME, b->type) + picture) * 49;
@@ -1083,6 +1152,23 @@ static void gather_speed(struct liero_game *g, struct liero_bullet *b)
     b->vy += hundredths(thrust, liero_aim_part(g, b->colour, 1)) - sway + (long)rnd(g, (unsigned)(2 * sway) & 0xffff);
 }
 
+/* 0x613a..0x6359: a bullet its player steers goes a ninth of the way, each frame, from the speed it has to the full one the
+   way it is turned (its `colour` is that angle), more with its player's up key held, if its worm is alive, whatever it
+   holds. */
+static void go_as_steered(struct liero_game *g, struct liero_bullet *b)
+{
+    long speed = tword(g, DS_SPEED, b->type), thrust = tword(g, DS_THRUST, b->type);
+    long x = hundredths(speed, liero_aim_part(g, b->colour, 0)), y = hundredths(speed, liero_aim_part(g, b->colour, 1));
+    spend(g, T_BULLET_STEERED);
+    if (g->settled.worm[b->owner].alive && g->settled.fire.up[b->owner]) {
+        spend(g, T_BULLET_UP);
+        x += hundredths(thrust, liero_aim_part(g, b->colour, 0));
+        y += hundredths(thrust, liero_aim_part(g, b->colour, 1));
+    }
+    b->vx = wrap(b->vx * 8 + x) / 9;
+    b->vy = wrap(b->vy * 8 + y) / 9;
+}
+
 /* 0x60d4: a bullet moves. It is drawn where it is before it moves (the frame's drawing does that, see
    liero_fire_objects), then it moves by its speed; the cell it would move into next is looked at: a bullet that would
    enter the ground, or leave the level, stops (and goes off, for most), otherwise it falls a little. Then a worm it is on
@@ -1096,6 +1182,8 @@ static int move_bullet(struct liero_game *g, struct liero_bullet *b)
     b->y = wrap(b->y + b->vy);
     if (tbyte(g, DS_PATH, type) == 3)
         gather_speed(g, b);
+    else if (tbyte(g, DS_PATH, type) == STEERED)
+        go_as_steered(g, b);
     bounce_and_trail(g, b);
     nx = hi(b->x + b->vx);
     ny = hi(b->y + b->vy);

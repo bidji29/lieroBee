@@ -49,6 +49,11 @@ int liero_changing(const struct liero_game *g, int worm, const unsigned char key
     return held(keys, g->settings.keys[worm][KEY_CHANGE]);
 }
 
+int liero_up(const struct liero_game *g, int worm, const unsigned char keys[LIERO_KEYS])
+{
+    return held(keys, g->settings.keys[worm][KEY_UP]);
+}
+
 int liero_fire_seen(struct liero_game *g, int worm, const unsigned char keys[LIERO_KEYS])
 {
     struct liero_worm *w = &g->settled.worm[worm];
@@ -220,8 +225,14 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
 
     liero_take_bonuses(g, worm); /* 0x2c5d */
 
-    /* with the rope out and the change key held, up and down wind the rope, not the aim (0x3093) */
-    turn_aim(w, held(keys, k[KEY_UP]), held(keys, k[KEY_DOWN]), w->rope.out && held(keys, k[KEY_CHANGE]));
+    /* a direction the change key took is not seen until it is let go (liero_fire_change) */
+    liero_steer(g, worm, held(keys, k[KEY_UP]), held(keys, k[KEY_LEFT]) && !(g->settled.fire.arm[worm].taken & 1),
+                held(keys, k[KEY_RIGHT]) && !(g->settled.fire.arm[worm].taken & 2));
+
+    /* with the rope out and the change key held, up and down wind the rope, not the aim (0x3093), but for a worm that
+       steers, whose aim they turn too */
+    turn_aim(w, held(keys, k[KEY_UP]), held(keys, k[KEY_DOWN]),
+             !w->steering && w->rope.out && held(keys, k[KEY_CHANGE]));
     jump = liero_rope_keys(g, worm, held(keys, k[KEY_CHANGE]), held(keys, k[KEY_UP]), held(keys, k[KEY_DOWN]),
                            held(keys, k[KEY_JUMP]));
 
@@ -256,6 +267,10 @@ void liero_walk(struct liero_game *g, int worm, const unsigned char keys[LIERO_K
     liero_fire_change(g, worm, held(keys, k[KEY_CHANGE]), &left, &right);
     if (held(keys, k[KEY_CHANGE])) {
         w->walking = 0;
+        liero_bleed(g, worm);
+        return;
+    }
+    if (w->steering) { /* 0x3f4b: its legs stay as they were */
         liero_bleed(g, worm);
         return;
     }
