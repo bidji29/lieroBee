@@ -161,8 +161,8 @@ int liero_on_worm(const struct liero_game *g, int worm, int reach, long x, long 
     return 0;
 }
 
-/* Where the sight of the weapon held ends (0x3c97..0x3de6), for a weapon that has one (and for the weapon type 29,
-   whose beam is not rebuilt): from the worm, a cell up, six steps of the aim out, then a step at a time while the cell
+/* Where the sight of the weapon held ends (0x3c97..0x3de6), for a weapon that has one (and for the LASER, whose
+   beam is drawn from there): from the worm, a cell up, six steps of the aim out, then a step at a time while the cell
    is one a worm passes through, the other worm is not there and the level goes on. A weapon that is loading has none
    (0x3ca0). */
 static void look(struct liero_game *g, int worm)
@@ -175,7 +175,7 @@ static void look(struct liero_game *g, int worm)
     long x = w->x + 6 * dx, y = w->y - CELL + 6 * dy, cx, cy;
     int steps = 0;
     w->sight_hit = 0;
-    if (!a->gun[a->held].loaded || (g->ds[LIERO_DS_WEAPON_SIGHT + type] != 1 && type != 29))
+    if (!a->gun[a->held].loaded || (g->ds[LIERO_DS_WEAPON_SIGHT + type] != 1 && type != LIERO_LASER))
         return;
     do {
         x += dx;

@@ -543,10 +543,11 @@ static void draw_worm(struct liero_game *g, unsigned char *pixels, int view, int
         }
 }
 
-/* The sight of a worm's weapon in a viewport (0x95ed, the line at 0x10c25): from the cell it ends on towards the worm,
-   a cell up, that first cell left out; one cell in five, at random, gets one of two reds, at random too. The numbers are
-   drawn for every cell, seen or not, and again for the other viewport. */
-static void draw_sight(struct liero_game *g, unsigned char *pixels, int view, int worm, int vx, int vy)
+/* The line of a sight (0x10c25) or of a beam (0x10e9d) in a viewport: from the cell the sight ends on towards the worm, a
+   cell up, that first cell left out. A beam's cells all get its colour. For a sight (`colour` -1) one cell in five, at
+   random, gets one of two reds, at random too: the numbers are drawn for every cell, seen or not, and again for the other
+   viewport. Returns how many cells. */
+static int sight_line(struct liero_game *g, unsigned char *pixels, int view, int worm, int vx, int vy, int colour)
 {
     const struct liero_worm *w = &g->settled.worm[worm];
     int x = (int)w->sight_x - vx, y = (int)w->sight_y - vy;
@@ -554,10 +555,6 @@ static void draw_sight(struct liero_game *g, unsigned char *pixels, int view, in
     int dx = abs(to_x - x), dy = abs(to_y - y);
     int sx = to_x > x ? 1 : to_x < x ? -1 : 0, sy = to_y > y ? 1 : to_y < y ? -1 : 0;
     int steps = dx > dy ? dx : dy, over = -(steps / 2), i;
-    const struct liero_arm *a = &g->settled.fire.arm[worm];
-    if (!a->gun[a->held].loaded || g->ds[LIERO_DS_WEAPON_SIGHT + a->gun[a->held].type] != 1) /* 0x958b */
-        return;
-    g->settled.fire.work += (long)LIERO_WORK_SIGHT * steps;
     for (i = 0; i < steps; i++) {
         over += dx > dy ? dy : dx;
         if (dx > dy)
@@ -571,9 +568,29 @@ static void draw_sight(struct liero_game *g, unsigned char *pixels, int view, in
                 x += sx;
             over -= steps;
         }
-        if (rnd(g, 5) == 0)
+        if (colour >= 0)
+            put(pixels, view, x, y, (unsigned char)colour);
+        else if (rnd(g, 5) == 0)
             put(pixels, view, x, y, (unsigned char)(rnd(g, 2) + SIGHT_COLOUR));
     }
+    return steps;
+}
+
+/* What the weapon a worm holds shows of where it points, in a viewport (0x958b..0x966a, and 0x9b60..0x9c47 for the other
+   one), unless it is loading: its sight, and for the LASER its beam, as long as the drawing finds the fire key down,
+   whether or not a shot goes on this frame, in the colour the table gives its bullets. */
+static void draw_sight(struct liero_game *g, unsigned char *pixels, int view, int worm, int vx, int vy,
+                       const unsigned char keys[LIERO_KEYS])
+{
+    const struct liero_arm *a = &g->settled.fire.arm[worm];
+    int type = a->gun[a->held].type;
+    if (!a->gun[a->held].loaded)
+        return;
+    if (g->ds[LIERO_DS_WEAPON_SIGHT + type] == 1)
+        g->settled.fire.work += (long)LIERO_WORK_SIGHT * sight_line(g, pixels, view, worm, vx, vy, -1);
+    if (type == LIERO_LASER && liero_fire_seen(g, worm, keys))
+        g->settled.fire.work +=
+            (long)LIERO_WORK_BEAM * sight_line(g, pixels, view, worm, vx, vy, g->ds[LIERO_DS_WEAPON_COLOUR + type]);
 }
 
 /* The aim's ring, which shows to its own worm alone: a small picture whose ring is its first 3 x 3. The next picture
@@ -725,7 +742,7 @@ void liero_draw_settled(struct liero_game *g, unsigned char pixels[LIERO_PIXELS]
         liero_fire_draw(g, pixels, view, vx[view], vy[view]);
         for (worm = LIERO_WORMS - 1; worm >= 0; worm--) /* the second worm first (0x94aa), each after its sight */
             if (s->worm[worm].alive) {
-                draw_sight(g, pixels, view, worm, vx[view], vy[view]);
+                draw_sight(g, pixels, view, worm, vx[view], vy[view], keys);
                 liero_rope_draw(g, pixels, view, worm, vx[view], vy[view]);
                 liero_fire_cone(g, pixels, view, worm, vx[view], vy[view]);
                 draw_worm(g, pixels, view, worm, vx[view], vy[view], LIERO_SETTLES_AT + f);

@@ -33,6 +33,8 @@
 #define LIERO_DS_WEAPON_NAMES 0x7e8 /* 14 bytes a weapon type: a length, then the letters */
 #define LIERO_DS_WEAPON_TYPE 0xa9d  /* the weapon type of each place (1..40) of the weapon list */
 #define LIERO_DS_WEAPON_SIGHT 0xb3d /* a byte for each weapon type: 1 when it has a sight */
+#define LIERO_DS_WEAPON_COLOUR 0x11cd /* a byte for each weapon type: a pixel bullet's colour, and the LASER's beam's */
+#define LIERO_LASER 29 /* the weapon type with a beam: the original tests for its number (0x3ccb, 0x95fe) */
 
 /* The sets of colours the level routines test cells against: the first five are tables of LIERO.EXE, the last two are
    unions the original makes when it starts. */
@@ -136,6 +138,7 @@ struct liero_choice {
 #define LIERO_WORK_FRAME 185000L /* those of a frame where nothing is fired */
 #define LIERO_WORK_SIGHT 70      /* a cell of a weapon's sight drawn in a viewport (0x10c87), */
 #define LIERO_WORK_LOOK 125      /* and one looked at for where it ends (0x3d38) */
+#define LIERO_WORK_BEAM 48       /* a cell of the LASER's beam drawn in a viewport (0x10eff, 0x11158) */
 /* The worms read the keys just before those of the next step come in: one whose turn comes this much later than most often
    finds these, after an explosion's flash wrote the palette (clock-cycle-1's step 916, where it is written twice; that one
    writing is enough is supposed) or after the worm before it dug (clock-rope-1's step 759). */
